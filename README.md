@@ -146,10 +146,11 @@ count-in. An 8-bar take over an 8-bar melody therefore covers the whole phrase.
 <summary><b>Hotkeys from anywhere on the desktop (GNOME)</b></summary>
 
 `scripts/hotkeys.sh` triggers the same actions while another window has focus. It talks to the
-running studio over HTTP.
+running studio over HTTP. `install` binds `Ctrl+Alt+Space` to talk, and `Ctrl+Alt` with `H`, `B`,
+`V`, `P`, `Z` and `X` to hum, beatbox, sing, play/stop, undo and cancel.
 
 ```bash
-scripts/hotkeys.sh install     # Ctrl+Alt+Space talk, +H hum, +B beatbox, +V sing, +P play/stop, +Z undo, +X cancel
+scripts/hotkeys.sh install
 scripts/hotkeys.sh uninstall
 scripts/hotkeys.sh talk        # or bind this command to any key yourself
 ```
@@ -157,26 +158,7 @@ scripts/hotkeys.sh talk        # or bind this command to any key yourself
 
 ## How it works
 
-```mermaid
-flowchart LR
-    UI["Browser UI<br/>React, three.js"]
-    LLM["Gemini Helium<br/>OpenRouter or Google"]
-    subgraph PY["Python process"]
-        direction TB
-        WS["FastAPI, one WebSocket"]
-        ST["Studio<br/>song state, history, scenes"]
-        AG["Agent<br/>18 tools, one transaction per command"]
-        MIC["Microphone hub<br/>takes on the engine clock"]
-        EN["Audio engine<br/>render thread, 3-block queue, sound card"]
-    end
-    UI <--> WS
-    WS <--> ST
-    ST <--> AG
-    AG <--> LLM
-    MIC --> ST
-    ST -- "new plan, swapped on the bar line" --> EN
-    EN -- "levels, position, 30 Hz" --> WS
-```
+![How the parts fit together: browser UI, one Python process with server, studio, agent, audio engine and microphone hub, and the model](docs/img/architecture.svg)
 
 The parts that took the most care:
 
@@ -231,10 +213,10 @@ There are four checks. The first three never touch your `data/` folder, never us
 never play through the speakers; they "hum", "beatbox" and "sing" with synthetic voices.
 
 ```bash
-.venv/bin/python -m backend.test_features         # every feature against an offline studio
-.venv/bin/python -m scripts.e2e_check             # starts a sandboxed server and drives it like the UI does
-.venv/bin/python -m scripts.e2e_check --takes     # hums, beatboxes and sings takes of 2 to 16 bars over a loop
-.venv/bin/python -m backend.test_jam --offline    # renders a scripted jam and checks levels, seams and timing
+.venv/bin/python -m backend.test_features        # every feature, offline
+.venv/bin/python -m scripts.e2e_check            # a sandboxed server, driven like the UI
+.venv/bin/python -m scripts.e2e_check --takes    # takes of 2 to 16 bars over a loop
+.venv/bin/python -m backend.test_jam --offline   # a scripted jam: levels, seams, timing
 ```
 
 What they report on the development machine (Ryzen 7 8845HS, Ubuntu 25.04):

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 456" width="960" height="456" role="img" aria-labelledby="t d">
+  <title id="t">How Helium Studio fits together</title>
+  <desc id="d">The browser UI talks to one Python process over a WebSocket. Inside it, the studio holds the song and passes commands to the agent, which calls the Gemini Helium model; new plans go to the audio engine and are swapped in on the bar line; the microphone hub feeds takes back to the studio.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#8f87a8"/>
+    </marker>
+    <style>
+      text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; text-anchor: middle; }
+      .t { font-size: 15px; font-weight: 600; fill: #f4eff9; }
+      .s { font-size: 12px; fill: #b6aec8; }
+      .l { font-size: 11px; fill: #8f87a8; }
+      .box { fill: #15111f; stroke-width: 1.5; }
+      .w { stroke: #8f87a8; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="960" height="456" rx="18" fill="#0b0916"/>
+
+  <!-- the Python process -->
+  <rect x="236" y="22" width="470" height="412" rx="16" fill="#0f0c1a" stroke="#3a3355" stroke-width="1.2" stroke-dasharray="5 5"/>
+  <text x="262" y="48" class="l" style="text-anchor:start; letter-spacing:.08em">PYTHON PROCESS</text>
+
+  <!-- browser -->
+  <rect class="box" x="24" y="62" width="170" height="84" rx="12" stroke="#53b8ff"/>
+  <text x="109" y="98" class="t">Browser UI</text>
+  <text x="109" y="120" class="s">React, three.js stage</text>
+
+  <!-- server -->
+  <rect class="box" x="262" y="62" width="418" height="84" rx="12" stroke="#b6aec8"/>
+  <text x="471" y="98" class="t">FastAPI, one WebSocket</text>
+  <text x="471" y="120" class="s">state, commands, 30 Hz telemetry, browser microphone</text>
+
+  <!-- studio -->
+  <rect class="box" x="262" y="186" width="418" height="70" rx="12" stroke="#ffb199"/>
+  <text x="471" y="216" class="t">Studio</text>
+  <text x="471" y="238" class="s">song state, undo history, scenes</text>
+
+  <!-- microphone hub -->
+  <rect class="box" x="262" y="312" width="130" height="100" rx="12" stroke="#46f0b4"/>
+  <text x="327" y="344" class="t" style="font-size:14px">Microphone hub</text>
+  <text x="327" y="368" class="s">takes stamped with</text>
+  <text x="327" y="385" class="s">the engine clock</text>
+
+  <!-- audio engine -->
+  <rect class="box" x="406" y="312" width="130" height="100" rx="12" stroke="#ffd45e"/>
+  <text x="471" y="344" class="t" style="font-size:14px">Audio engine</text>
+  <text x="471" y="368" class="s">render thread,</text>
+  <text x="471" y="385" class="s">3-block queue,</text>
+  <text x="471" y="402" class="s">sound card</text>
+
+  <!-- agent -->
+  <rect class="box" x="550" y="312" width="130" height="100" rx="12" stroke="#f08cff"/>
+  <text x="615" y="344" class="t" style="font-size:14px">Agent</text>
+  <text x="615" y="368" class="s">18 tools, one</text>
+  <text x="615" y="385" class="s">transaction</text>
+  <text x="615" y="402" class="s">per command</text>
+
+  <!-- model -->
+  <rect class="box" x="748" y="320" width="188" height="84" rx="12" stroke="#8a7bff"/>
+  <text x="842" y="356" class="t">Gemini Helium</text>
+  <text x="842" y="378" class="s">via OpenRouter or Google</text>
+
+  <!-- wires -->
+  <path class="w" d="M198 104 H258" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="w" d="M471 150 V182" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="w" d="M327 308 V260" marker-end="url(#a)"/>
+  <path class="w" d="M471 260 V308" marker-end="url(#a)"/>
+  <path class="w" d="M615 260 V308" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="w" d="M684 362 H744" marker-start="url(#a)" marker-end="url(#a)"/>
+
+  <text x="462" y="281" class="l" style="text-anchor:end">new plan, swapped</text>
+  <text x="462" y="295" class="l" style="text-anchor:end">on the bar line</text>
+  <text x="318" y="288" class="l" style="text-anchor:end">takes</text>
+  <text x="624" y="288" class="l" style="text-anchor:start">tool calls</text>
+  <text x="842" y="424" class="l">hears the command,</text>
+  <text x="842" y="438" class="l">answers with tool calls</text>
+</svg>

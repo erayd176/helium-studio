@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Helium Studio Guide</title>
+<style>
+@font-face { font-family: "Unbounded"; src: url("fonts/unbounded-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; }
+@font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 400 700; font-style: normal; }
+@font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans-latin-wght-italic.woff2") format("woff2"); font-weight: 400 700; font-style: italic; }
+@font-face { font-family: "Martian Mono"; src: url("fonts/martian-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 800; }
+
+:root {
+  --ink: #1f1b26; --mid: #57505f; --low: #8a8392; --rule: #e4dfe8; --wash: #f7f4f8;
+  --accent: #c24e33; --accent-soft: #fbeae4; --plum: #1c1222; --plum2: #2c1a33; --glow: #ffb199;
+}
+@page {
+  size: A4; margin: 17mm 16mm 19mm 16mm;
+  @bottom-left { content: "Helium Studio · Guide"; font: 500 7.5pt "Instrument Sans", sans-serif; color: #8a8392; }
+  @bottom-right { content: counter(page); font: 600 8pt "Instrument Sans", sans-serif; color: #57505f; }
+}
+@page :first { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font: 400 9.4pt/1.5 "Instrument Sans", "Helvetica Neue", Arial, sans-serif; color: var(--ink); }
+p { margin: 0 0 6.5pt; orphans: 3; widows: 3; }
+strong { font-weight: 650; }
+a { color: inherit; text-decoration: none; }
+
+h1 { font: 500 19pt/1.2 "Unbounded", sans-serif; letter-spacing: -0.2pt; margin: 0 0 4pt; break-before: page; break-after: avoid; }
+h1 .n { display: block; font: 600 8pt "Instrument Sans", sans-serif; letter-spacing: 1.4pt; text-transform: uppercase; color: var(--accent); margin-bottom: 5pt; }
+.lede { font-size: 11pt; line-height: 1.45; color: var(--mid); margin: 0 0 12pt; max-width: 150mm; }
+h2 { font: 500 11.5pt/1.25 "Unbounded", sans-serif; margin: 15pt 0 5pt; break-after: avoid; }
+h3 { font: 650 9.4pt/1.3 "Instrument Sans", sans-serif; margin: 10pt 0 3pt; break-after: avoid; }
+h1 + h2, .lede + h2 { margin-top: 4pt; }
+
+ul, ol { margin: 0 0 7pt; padding-left: 14pt; }
+li { margin-bottom: 2.5pt; }
+ol.steps { list-style: none; padding: 0; counter-reset: s; }
+ol.steps > li { counter-increment: s; position: relative; padding-left: 20pt; margin-bottom: 5pt; break-inside: avoid; }
+ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0.5pt; width: 13.5pt; height: 13.5pt; border-radius: 50%; background: var(--plum); color: #fff; font: 650 7.5pt/13.5pt "Instrument Sans"; text-align: center; }
+
+kbd { font: 600 7.8pt "Instrument Sans", sans-serif; background: #fff; border: 0.7pt solid #cfc8d6; border-bottom-width: 1.6pt; border-radius: 3pt; padding: 0.5pt 4pt; white-space: nowrap; color: var(--ink); }
+code { font: 500 7.9pt "Martian Mono", monospace; background: var(--wash); border-radius: 2.5pt; padding: 0.6pt 3pt; letter-spacing: -0.15pt; }
+pre { font: 500 7.9pt/1.6 "Martian Mono", monospace; background: var(--plum); color: #f3e9ee; border-radius: 5pt; padding: 8pt 10pt; margin: 4pt 0 8pt; white-space: pre-wrap; break-inside: avoid; letter-spacing: -0.15pt; }
+pre .c { color: #b79fb0; }
+q { quotes: "\201C" "\201D"; font-style: italic; }
+
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 9pt; font-size: 8.7pt; line-height: 1.4; }
+th { text-align: left; font: 650 7.2pt "Instrument Sans"; letter-spacing: 0.7pt; text-transform: uppercase; color: var(--low); padding: 0 6pt 4pt 0; border-bottom: 0.9pt solid var(--ink); vertical-align: bottom; }
+td { padding: 4.2pt 6pt 4.2pt 0; border-bottom: 0.6pt solid var(--rule); vertical-align: top; }
+table, tr { break-inside: avoid; }
+thead { display: table-header-group; }
+td:first-child { font-weight: 650; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.plain td:first-child { font-weight: 400; }
+td.nowrap { white-space: nowrap; }
+.small { font-size: 8.3pt; color: var(--mid); }
+
+.tip, .note { border-left: 2.4pt solid var(--accent); background: var(--accent-soft); padding: 6.5pt 9pt; margin: 7pt 0 9pt; border-radius: 0 4pt 4pt 0; break-inside: avoid; font-size: 8.9pt; }
+.note { border-color: #7d6f8a; background: var(--wash); }
+.tip b:first-child, .note b:first-child { font-weight: 650; }
+.tip p:last-child, .note p:last-child { margin-bottom: 0; }
+
+figure { margin: 6pt 0 9pt; break-inside: avoid; }
+figure img { display: block; width: 100%; border-radius: 6pt; }
+figcaption { font-size: 8pt; color: var(--low); margin-top: 4pt; line-height: 1.35; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; align-items: start; }
+.cols.w40 { grid-template-columns: 40% 1fr; }
+.cols.w36 { grid-template-columns: 36% 1fr; }
+.cols.w60 { grid-template-columns: 1fr 38%; }
+.cols > * { min-width: 0; }
+.cols figure { margin-top: 2pt; }
+.keep { break-inside: avoid; }
+img.clip { height: 84mm; object-fit: cover; object-position: bottom; }
+
+.stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5pt; margin: 9pt 0 12pt; }
+.stat { background: var(--plum); color: #fff; border-radius: 5pt; padding: 8pt 7pt 7pt; }
+.stat b { display: block; font: 500 15pt/1 "Unbounded"; color: var(--glow); }
+.stat span { display: block; font-size: 7.4pt; line-height: 1.25; color: #d9cbd6; margin-top: 4pt; }
+
+/* cover */
+.cover { width: 210mm; height: 297mm; background: radial-gradient(120% 70% at 70% 8%, #4a2338 0%, #24142b 42%, #140c19 100%); color: #fff; padding: 26mm 20mm 18mm; position: relative; overflow: hidden; break-after: page; }
+.cover .mark { display: inline-flex; align-items: center; justify-content: center; width: 15mm; height: 15mm; border-radius: 4mm; background: rgba(255,255,255,0.07); border: 0.3mm solid rgba(255,255,255,0.16); font: 500 17pt "Unbounded"; color: var(--glow); }
+.cover h1 { font: 500 40pt/1.05 "Unbounded"; margin: 16mm 0 5mm; break-before: auto; letter-spacing: -1pt; }
+.cover .sub { font-size: 14pt; line-height: 1.4; color: #e2d3dc; max-width: 130mm; margin: 0; }
+.cover img { position: absolute; left: 20mm; right: 20mm; width: 170mm; bottom: 44mm; border-radius: 3mm; box-shadow: 0 6mm 24mm rgba(0,0,0,0.55); border: 0.25mm solid rgba(255,255,255,0.14); }
+.cover .meta { position: absolute; left: 20mm; right: 20mm; bottom: 18mm; display: flex; justify-content: space-between; font-size: 9pt; color: #bda9b8; border-top: 0.25mm solid rgba(255,255,255,0.16); padding-top: 4mm; }
+
+/* contents */
+.toc { margin-top: 10pt; }
+.toc a { display: grid; grid-template-columns: 16pt 1fr auto; gap: 4pt; align-items: baseline; padding: 6.5pt 0; border-bottom: 0.6pt solid var(--rule); }
+.toc .tn { font: 650 8pt "Instrument Sans"; color: var(--accent); }
+.toc .tt { font: 500 10.2pt "Unbounded"; }
+.toc .ts { display: block; font: 400 8.3pt/1.4 "Instrument Sans"; color: var(--low); margin-top: 2pt; }
+.toc .tp { font: 650 9.5pt "Instrument Sans"; font-variant-numeric: tabular-nums; }
+
+/* annotated screen */
+.anno { position: relative; }
+.anno i { position: absolute; width: 14pt; height: 14pt; margin: -7pt 0 0 -7pt; border-radius: 50%; background: #fff; color: var(--plum); font: 700 8pt/14pt "Instrument Sans"; text-align: center; font-style: normal; box-shadow: 0 0 0 1.6pt var(--accent), 0 1pt 5pt rgba(0,0,0,0.6); }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 2pt 14pt; margin-top: 7pt; }
+.legend div { position: relative; padding-left: 19pt; font-size: 8.8pt; margin-bottom: 3pt; break-inside: avoid; }
+.legend div b:first-child { position: absolute; left: 0; top: 0.5pt; width: 13pt; height: 13pt; border-radius: 50%; background: var(--plum); color: #fff; font: 650 7.4pt/13pt "Instrument Sans"; text-align: center; }
+
+.recipe { border: 0.7pt solid var(--rule); border-radius: 6pt; padding: 9pt 11pt 5pt; margin: 7pt 0 9pt; break-inside: avoid; }
+.recipe h3 { margin-top: 0; font: 500 10pt "Unbounded"; }
+.recipe .goal { color: var(--mid); font-size: 8.8pt; margin-bottom: 6pt; }
+.tag { display: inline-block; font: 650 6.8pt "Instrument Sans"; letter-spacing: 0.6pt; text-transform: uppercase; color: var(--accent); border: 0.7pt solid var(--accent); border-radius: 20pt; padding: 0.5pt 5pt; margin-right: 3pt; vertical-align: 1pt; }
+svg text { font-family: "Instrument Sans", sans-serif; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ cover -->
+<section class="cover">
+  <div class="mark">He</div>
+  <h1>Helium Studio</h1>
+  <p class="sub">The guide: what it does, what is inside, and how to get the most out of it.</p>
+  <img src="img/main.jpg" alt="">
+  <div class="meta"><span>Version 2.0.0</span><span>December 2026</span></div>
+</section>
+
+<!-- ============================================================ contents -->
+<section>
+  <h1 style="break-before: auto"><span class="n">Contents</span>What is in this guide</h1>
+  <div class="toc">
+    <a href="#c1"><span class="tn">1</span><span><span class="tt">What Helium Studio is</span><span class="ts">The idea, the numbers, what it is for</span></span><span class="tp" data-for="c1">00</span></a>
+    <a href="#c2"><span class="tn">2</span><span><span class="tt">Quick start</span><span class="ts">Running it, the first five minutes, working without a key</span></span><span class="tp" data-for="c2">00</span></a>
+    <a href="#c3"><span class="tn">3</span><span><span class="tt">The screen</span><span class="ts">Where everything is</span></span><span class="tp" data-for="c3">00</span></a>
+    <a href="#c4"><span class="tn">4</span><span><span class="tt">Five ideas that explain everything</span><span class="ts">Session, tracks, sounds, lines, the bar line</span></span><span class="tp" data-for="c4">00</span></a>
+    <a href="#c5"><span class="tn">5</span><span><span class="tt">Talking to Helium</span><span class="ts">Voice and typed commands, what to say</span></span><span class="tp" data-for="c5">00</span></a>
+    <a href="#c6"><span class="tn">6</span><span><span class="tt">Sounds</span><span class="ts">The library of 475, the instruments, browsing and shaping</span></span><span class="tp" data-for="c6">00</span></a>
+    <a href="#c7"><span class="tn">7</span><span><span class="tt">Lines</span><span class="ts">88 playing styles, editing what a track plays</span></span><span class="tp" data-for="c7">00</span></a>
+    <a href="#c8"><span class="tn">8</span><span><span class="tt">Your voice as an instrument</span><span class="ts">Humming, beatboxing, sampling a note, singing loops, 26 voice chains</span></span><span class="tp" data-for="c8">00</span></a>
+    <a href="#c9"><span class="tn">9</span><span><span class="tt">Effects and mixing</span><span class="ts">The track strip, four effect groups, the master</span></span><span class="tp" data-for="c9">00</span></a>
+    <a href="#c10"><span class="tn">10</span><span><span class="tt">Scenes</span><span class="ts">Building a song out of sections</span></span><span class="tp" data-for="c10">00</span></a>
+    <a href="#c11"><span class="tn">11</span><span><span class="tt">History and the command log</span><span class="ts">Seeing what happened, going back</span></span><span class="tp" data-for="c11">00</span></a>
+    <a href="#c12"><span class="tn">12</span><span><span class="tt">Sessions, export and settings</span><span class="ts">Saving, bouncing, latency and microphone</span></span><span class="tp" data-for="c12">00</span></a>
+    <a href="#c13"><span class="tn">13</span><span><span class="tt">Getting the most out of it</span><span class="ts">Five recipes and ten habits</span></span><span class="tp" data-for="c13">00</span></a>
+    <a href="#c14"><span class="tn">14</span><span><span class="tt">What is inside</span><span class="ts">Components, how a command and a take travel through them</span></span><span class="tp" data-for="c14">00</span></a>
+    <a href="#c15"><span class="tn">15</span><span><span class="tt">Reference</span><span class="ts">Keys, desktop hotkeys, the 18 tools, environment, checks, troubleshooting</span></span><span class="tp" data-for="c15">00</span></a>
+    <a href="#c16"><span class="tn">16</span><span><span class="tt">Limits and what could come next</span><span class="ts">What it does not do yet</span></span><span class="tp" data-for="c16">00</span></a>
+  </div>
+</section>
+
+<!-- ============================================================ 1 -->
+<h1 id="c1"><span class="n">Chapter 1</span>What Helium Studio is</h1>
+<p class="lede">A music sketchpad with no timeline to manage. A loop is always playing, and you change it by talking, humming, beatboxing, singing or clicking. Every change joins on the next bar line, so the music never stops.</p>
+
+<p>Most music software asks you to operate it: open an instrument, draw notes, route effects. Helium Studio asks you what you want to hear. You hold a key and say <q>give me a disco groove in D minor with a slap bass</q>, and a band starts playing it. You say <q>make the pad a Hammond with a slow Leslie</q>, and on the next bar the pad is a Hammond. When words are the wrong tool, you hum the melody, beatbox the drums or sing the hook, and those become tracks too.</p>
+<p>Version 2 adds the hands-on side a producer expects: a library of 475 sounds you can browse and audition while the loop plays, controls for shaping each one, 88 ways a part can be played, separate tracks for every hummed and sung take, scenes for the sections of a song, and a history that shows every step and lets you go back to any of them.</p>
+
+<div class="stats">
+  <div class="stat"><b>475</b><span>sounds in 15 families</span></div>
+  <div class="stat"><b>88</b><span>playing styles</span></div>
+  <div class="stat"><b>26</b><span>voice chains for sung loops</span></div>
+  <div class="stat"><b>24</b><span>effect controls on every track</span></div>
+  <div class="stat"><b>8</b><span>scenes per session</span></div>
+  <div class="stat"><b>18</b><span>tools Helium can use</span></div>
+</div>
+
+<h2>What it is good at</h2>
+<ul>
+  <li><strong>Getting an idea out of your head fast.</strong> A full groove from one sentence, a melody from two bars of humming.</li>
+  <li><strong>Trying things.</strong> Swap a sound, a playing style or an effect and hear it in context a bar later. Everything can be undone.</li>
+  <li><strong>Building the parts of a song.</strong> Save the verse, the chorus and the breakdown as scenes and switch between them live.</li>
+  <li><strong>Handing over.</strong> Export the mix, a stem per track and the MIDI, and carry on in any other music software.</li>
+</ul>
+<h2>What it is not</h2>
+<p>It is not a recording studio with a timeline. Everything is a loop of 1 to 16 bars; there is no linear arrangement view, and the only audio you record is your own voice. Chapter 16 lists the limits plainly and what could be built next.</p>
+<div class="note"><b>Where things run.</b> The sound engine, the instruments, the microphone processing and the interface all run on your computer. Only the conversation with Helium (your spoken or typed command and a short description of the session) goes to the model provider you configured.</div>
+
+<!-- ============================================================ 2 -->
+<h1 id="c2"><span class="n">Chapter 2</span>Quick start</h1>
+<p class="lede">One command starts everything. Five minutes are enough to hear what the studio can do.</p>
+
+<h2>Running it</h2>
+<pre>./run.sh      <span class="c"># sets everything up on the first run, then opens http://127.0.0.1:8000</span></pre>
+<p class="small">Developed and tested on Linux. It needs Python 3.11, Node with pnpm or npm, a current browser, and on Debian or Ubuntu the system packages <code>libportaudio2</code> and <code>libfluidsynth3</code>. Any microphone works; a wired one is better than a Bluetooth headset, which drops to phone quality when its microphone is on.</p>
+<p>To talk to Helium, put one key into the file <code>backend/.env</code> and start again:</p>
+<pre>OPENROUTER_API_KEY=...     <span class="c"># OpenRouter</span>
+<span class="c"># or</span>
+GEMINI_API_KEY=...         <span class="c"># Google direct</span></pre>
+<div class="tip"><b>Wear headphones when you use the microphone.</b> The microphone should hear you, not the loop. With speakers, the band leaks into your takes and into your spoken commands.</div>
+
+<h2>The first five minutes</h2>
+<ol class="steps">
+  <li><strong>Pick a starter.</strong> An empty session offers nine of them, from <em>Midnight disco</em> to <em>Garage rock</em>. One click and a band is playing.</li>
+  <li><strong>Say something.</strong> Hold <kbd>Space</kbd>, say <q>make the bass busier and add a tambourine</q>, let go. The change arrives on the next bar and appears in the command panel on the right.</li>
+  <li><strong>Try other sounds.</strong> Click the sound name under a track (for example <em>Slap Bass</em>). The library opens. Move through it with <kbd>↑</kbd> <kbd>↓</kbd>; each sound plays in the loop right away. <kbd>Enter</kbd> keeps it.</li>
+  <li><strong>Shape one.</strong> Click <kbd>···</kbd> on a track to open it. Move a slider on the <em>Sound</em> tab, or press <em>Mutate</em> for a cousin of the sound.</li>
+  <li><strong>Hum a line.</strong> Press <kbd>H</kbd>. After a one-bar count-in, hum two bars. Your melody appears as a new track with its own instrument.</li>
+  <li><strong>Save two sections.</strong> Press <kbd>Shift</kbd>+<kbd>1</kbd>. Mute the drums, press <kbd>Shift</kbd>+<kbd>2</kbd>. Now <kbd>1</kbd> and <kbd>2</kbd> switch between the two on the bar line.</li>
+  <li><strong>Take it with you.</strong> The download button at the top right bounces the mix, the stems and the MIDI.</li>
+</ol>
+
+<h2>Without a key</h2>
+<p>Everything except Helium works without a key: starters, the sound library, the track inspector, all microphone takes, scenes, history and export. The command box then understands simple typed requests on its own, such as <q>house 909 drums</q>, <q>add a nylon guitar</q>, <q>mute bass</q>, <q>120 bpm</q> or <q>scene 2</q>. Spoken commands need a key.</p>
+
+
+<!-- ============================================================ 3 -->
+<h1 id="c3"><span class="n">Chapter 3</span>The screen</h1>
+<p class="lede">One screen, no pages. The stage in the middle moves with the music; everything you operate sits around it.</p>
+
+<figure>
+  <div class="anno">
+    <img src="img/main.jpg" alt="The Helium Studio screen">
+    <i style="left:32.2%;top:4.4%">1</i>
+    <i style="left:32.6%;top:9.6%">2</i>
+    <i style="left:67.3%;top:13.1%">3</i>
+    <i style="left:10.9%;top:12.3%">4</i>
+    <i style="left:54.6%;top:74.4%">5</i>
+    <i style="left:33.3%;top:86%">6</i>
+    <i style="left:71.1%;top:37.6%">7</i>
+    <i style="left:91.3%;top:8.7%">8</i>
+  </div>
+</figure>
+<div class="legend">
+  <div><b>1</b><strong>Transport and session.</strong> Play or stop, tempo (click to change), key, the chord that is sounding, the four beats of the bar, the bar count.</div>
+  <div><b>2</b><strong>Chord strip.</strong> The chord progression every generated part follows. The line shows where the loop is.</div>
+  <div><b>3</b><strong>Scenes.</strong> Eight slots for sections of the song. Filled ones carry a name; the lit one is playing.</div>
+  <div><b>4</b><strong>Tracks.</strong> Grouped as <em>Band</em>, <em>Hummed</em> and <em>Voice</em>. Each strip shows the sound, the level, mute and solo, and the notes of its loop. <kbd>+</kbd> adds to a group.</div>
+  <div><b>5</b><strong>Talk button and stage.</strong> Lights up while Helium listens. Same as holding <kbd>Space</kbd>.</div>
+  <div><b>6</b><strong>Command box and key hints.</strong> Type instead of talking. The row below lists the main keys.</div>
+  <div><b>7</b><strong>Commands and History.</strong> Two tabs: what was asked and which tools ran, and the list of every step with a way back.</div>
+  <div><b>8</b><strong>Top right.</strong> Engine load, undo and redo, export, sessions, settings.</div>
+</div>
+
+<h2>A track strip, up close</h2>
+<div class="cols w40">
+  <figure><img src="img/tracks.jpg" alt="Track strips"><figcaption>The Band group. The coloured bar is the level meter, the white handle the fader.</figcaption></figure>
+  <div>
+    <table class="plain">
+      <tr><th style="width:34%">Part</th><th>What it does</th></tr>
+      <tr><td>Name</td><td>The track's name. Helium uses it too: <q>mute the perc</q>.</td></tr>
+      <tr><td><code>FX</code> badge</td><td>Shown when effects are active. Click it to open the effects.</td></tr>
+      <tr><td>Sound name</td><td>Click to open the sound library for this track.</td></tr>
+      <tr><td>Fader</td><td>Level. Drag it; one drag is one undo step.</td></tr>
+      <tr><td><kbd>M</kbd> <kbd>S</kbd></td><td>Mute and solo. They act on the next audio block, without waiting for the bar.</td></tr>
+      <tr><td><kbd>···</kbd></td><td>Opens the inspector with the tabs <em>Sound</em>, <em>Line</em> and <em>Effects</em> (for a sung loop: <em>Voice</em> and <em>Effects</em>).</td></tr>
+      <tr><td>Note lane</td><td>The notes of the loop and the play position. The length is shown on the right.</td></tr>
+    </table>
+    <p class="small">On a narrow window or a phone the panels stack and the tracks panel can be folded away with the arrow in its header.</p>
+  </div>
+</div>
+
+<h2>The inspector at a glance</h2>
+<p><kbd>···</kbd> on a strip opens that track in place, with everything that can be changed about it.</p>
+<table>
+  <tr><th style="width:19%">Tab</th><th>What is on it</th><th style="width:15%">Chapter</th></tr>
+  <tr><td>Sound</td><td>The sound's name and instrument, <em>Browse</em>, <em>Mutate</em>, <em>Surprise</em>, <em>Reset</em>, and every control the sound has</td><td>6</td></tr>
+  <tr><td>Line</td><td>Playing style, busyness, octave, length and note edits. On hummed and beatboxed tracks also the settings for reading the take again.</td><td>7 and 8</td></tr>
+  <tr><td>Effects</td><td>Four groups: <em>Tone</em>, <em>Movement</em>, <em>Space</em>, <em>Dynamics</em></td><td>9</td></tr>
+  <tr><td>Voice</td><td>On sung loops, in place of Sound and Line: voice chain, tuning, harmonies, doubler, stutter, reverse</td><td>8</td></tr>
+  <tr><td>Bottom row</td><td><em>Duplicate</em>, <em>MIDI out</em>, <em>Remove</em></td><td>9</td></tr>
+</table>
+
+<h2>What the studio tells you</h2>
+<ul>
+  <li><strong>Engine load</strong>, top right: how much of the available time the sound engine uses. Low is good.</li>
+  <li><strong>Notices</strong> appear below the scenes when something needs attention, for example when no audio output is available or no key for Helium is set.</li>
+  <li><strong>During a take</strong> the screen shows the bars until it starts, the count-in, and which bar you are in.</li>
+  <li><strong>After every command</strong> the command panel shows what was done, and the history gets a new step.</li>
+</ul>
+
+<!-- ============================================================ 4 -->
+<h1 id="c4"><span class="n">Chapter 4</span>Five ideas that explain everything</h1>
+<p class="lede">Once these are clear, every button and every command makes sense.</p>
+
+<h2>1. The session sets the rules</h2>
+<p>A session has a <strong>tempo</strong>, a <strong>key and mode</strong>, a <strong>swing</strong> amount and a <strong>chord progression</strong>. Parts that were generated from a playing style follow the chords: change the progression or the key and those parts are re-voiced to fit, on the next bar.</p>
+
+<h2>2. A track is a sound, a line, effects and a mixer channel</h2>
+<p>There are five kinds of track. They differ in where the line comes from, and they are kept apart on purpose, so a hummed melody never overwrites a sung loop or a band part.</p>
+<table>
+  <tr><th style="width:17%">Kind</th><th style="width:13%">Named</th><th style="width:30%">Made by</th><th>What it holds</th></tr>
+  <tr><td>Band</td><td><code>bass</code>, <code>keys</code>, <code>guitar_2</code></td><td>A command, a starter, or <kbd>+</kbd> in the Band group</td><td>A sound and a line that follows the chords, or notes Helium wrote</td></tr>
+  <tr><td>Hummed</td><td><code>hum_1</code>, <code>hum_2</code></td><td><kbd>H</kbd>, or <q>let me hum a bassline</q></td><td>Notes read from your humming, played by any sound. The take is kept.</td></tr>
+  <tr><td>Beatboxed</td><td><code>beat_1</code></td><td><kbd>B</kbd>, or <q>let me beatbox the drums</q></td><td>A drum pattern read from your mouth, played by any kit. The take is kept.</td></tr>
+  <tr><td>Sampled voice</td><td><code>voice_1</code></td><td><em>Sample my voice</em>, or <q>make an instrument from my voice</q></td><td>One sung note turned into an instrument that plays a line</td></tr>
+  <tr><td>Sung loop</td><td><code>vocal_1</code></td><td><kbd>V</kbd>, or <q>record my voice for four bars</q></td><td>The audio of your voice, looped in time, through a voice chain</td></tr>
+</table>
+
+<h2>3. A sound is an instrument, a preset and your changes</h2>
+<p>Each of the 475 sounds is a preset of one instrument (an analog-style synth, a string model, a piano model, a sampled instrument and so on). Changing a control does not alter the preset; your changes are stored on the track, shown as <em>edited</em>, and <em>Reset</em> brings the original back.</p>
+
+<h2>4. A line is either a style or written notes</h2>
+<p>A <strong>style</strong> is a way of playing: a guitar strum, a walking bass, a drill beat. A track with a style regenerates itself whenever chords, busyness, octave or length change. <strong>Written notes</strong> come from Helium (<q>write a funky clav riff</q>) or from your voice (a hummed or beatboxed take). Both can be edited afterwards: octave, double time, quantize, humanize and more.</p>
+
+<h2>5. Music changes on the bar line, the mix changes at once</h2>
+<p>New notes, new tracks, new sounds, scene launches and finished takes are prepared in the background and switched in exactly on the next bar line, so nothing ever lands out of time. Level, mute, solo, effects and sound-shaping sliders act immediately, because you need to hear them while you move them.</p>
+<div class="note"><b>One action is one step.</b> A spoken command that changes five tracks, a slider drag, or a whole browse through the sound library each count as a single step in the history. <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back exactly that.</div>
+
+<!-- ============================================================ 5 -->
+<h1 id="c5"><span class="n">Chapter 5</span>Talking to Helium</h1>
+<p class="lede">Helium is a music-aware model with 18 tools. You describe the result; it decides which tools to use.</p>
+
+<h2>Three ways to give a command</h2>
+<table class="plain">
+  <tr><th style="width:22%">How</th><th>What happens</th></tr>
+  <tr><td><kbd>Space</kbd> held</td><td>The loop gets quieter while you speak. Let go to send. Your voice goes to the model as audio, not as a transcript.</td></tr>
+  <tr><td><kbd>T</kbd></td><td>Tap once and speak hands-free. It sends itself when you pause; tap again to send at once.</td></tr>
+  <tr><td><kbd>/</kbd> or <kbd>Enter</kbd></td><td>Puts the cursor in the command box. Type and press <kbd>Enter</kbd>.</td></tr>
+</table>
+<p>All tool calls of one command are applied together, as one step. The command panel on the right is your receipt: it lists the tools that ran, with their settings and results. If Helium misunderstood, you see exactly what it did and can correct it in words or by hand.</p>
+
+<h2>What to say</h2>
+<table>
+  <tr><th style="width:19%">You want to</th><th>Say something like</th></tr>
+  <tr><td>Start an idea</td><td><q>Start a mellow disco groove in D minor around 116, slap bass and a string pad.</q></td></tr>
+  <tr><td>Add a part</td><td><q>Add a fingerpicked nylon guitar.</q> · <q>Give me a stride piano.</q> · <q>Put a tambourine on top.</q></td></tr>
+  <tr><td>Swap a sound</td><td><q>Make the pad a Hammond.</q> · <q>Turn the keys into a felt piano.</q> · <q>Surprise me with another bass.</q></td></tr>
+  <tr><td>Shape a sound</td><td><q>Brighter bass.</q> · <q>Longer release on the pad and make it wobble.</q> · <q>Give me a variation of this lead.</q></td></tr>
+  <tr><td>Change a line</td><td><q>Make the bass busier.</q> · <q>Strum it slower.</q> · <q>Take the lead up an octave.</q> · <q>Write a funky clav riff.</q></td></tr>
+  <tr><td>Add effects</td><td><q>Put the keys underwater.</q> · <q>Dub delay on the snare track.</q> · <q>Spin the Leslie fast.</q> · <q>Crush the drums a bit.</q></td></tr>
+  <tr><td>Mix and arrange</td><td><q>Drop to bass and drums for four bars.</q> · <q>Mute the drums.</q> · <q>Bring it all back.</q> · <q>Duplicate the guitar.</q></td></tr>
+  <tr><td>Change the song</td><td><q>Change the chords to Dm7, G7, Cmaj7, A7.</q> · <q>Go to 124.</q> · <q>More swing.</q></td></tr>
+  <tr><td>Use your voice</td><td><q>Let me hum a bassline, two bars.</q> · <q>Let me beatbox the drums.</q> · <q>Record my voice for four bars.</q> · <q>Let me sing over the whole melody.</q></td></tr>
+  <tr><td>Fix a take</td><td><q>Read my hum again, looser, on eighth notes.</q> · <q>Make my vocal a gospel stack.</q> · <q>Hard tune it to the chords.</q></td></tr>
+  <tr><td>Build sections</td><td><q>Save this as the verse.</q> · <q>Drop the drums and save that as the breakdown.</q> · <q>Go to the verse.</q></td></tr>
+  <tr><td>Go back, finish</td><td><q>Undo that.</q> · <q>Bounce the stems.</q></td></tr>
+</table>
+
+<h2>Getting good answers</h2>
+<ul>
+  <li><strong>Describe the result, not the steps.</strong> <q>Darker and slower, like 3 a.m.</q> works. Helium knows the whole sound library and every control.</li>
+  <li><strong>Chain when you are sure, go one by one when you are searching.</strong> Several requests in one breath become one undo step. Single requests are easier to judge by ear.</li>
+  <li><strong>Use the names you see.</strong> Track names (<q>hum 2</q>, <q>the perc</q>) and sound names (<q>the Vowel Pad</q>) are both understood.</li>
+  <li><strong>Say <q>undo</q> freely.</strong> Nothing is lost; redo brings it back.</li>
+</ul>
+
+<!-- ============================================================ 6 -->
+<h1 id="c6"><span class="n">Chapter 6</span>Sounds</h1>
+<p class="lede">475 sounds: 201 are built from models and synthesis and can be reshaped deeply, 274 are recordings of real instruments.</p>
+
+<h2>The library</h2>
+<table>
+  <tr><th style="width:18%">Family</th><th class="num" style="width:7%">Total</th><th class="num" style="width:9%">Modelled</th><th class="num" style="width:9%">Sampled</th><th style="padding-left:8pt">Some of them</th></tr>
+  <tr><td>Keys</td><td class="num">39</td><td class="num">20</td><td class="num">19</td><td style="padding-left:8pt">Grand, Upright, Felt and Tack Piano, Rhodes, Wurli, DX Epiano, Clav, Harpsichord, M1 House Piano</td></tr>
+  <tr><td>Organs</td><td class="num">31</td><td class="num">11</td><td class="num">20</td><td style="padding-left:8pt">Hammond B3, Gospel, Jazz, Rock and Church Organ, Accordion, Harmonica</td></tr>
+  <tr><td>Guitars</td><td class="num">33</td><td class="num">15</td><td class="num">18</td><td style="padding-left:8pt">Nylon, Steel, Twelve String, Fingerstyle, Clean Electric, Tele Twang, Funk, Crunch, Distortion, Metal Chug</td></tr>
+  <tr><td>Basses</td><td class="num">41</td><td class="num">27</td><td class="num">14</td><td style="padding-left:8pt">Finger, Pick, Slap and Upright Bass, Sub, Long 808, Moog, Acid, Reese, Wobble, Neuro</td></tr>
+  <tr><td>Pads</td><td class="num">32</td><td class="num">19</td><td class="num">13</td><td style="padding-left:8pt">Warm, Vowel, Evolving, Glass, Oberheim, PWM, Sweep and Dark Pad, Ambient Wash</td></tr>
+  <tr><td>Strings &amp; Choir</td><td class="num">33</td><td class="num">6</td><td class="num">27</td><td style="padding-left:8pt">Ensemble and Tape Strings, String Machine, Ooh Choir, Cello, Pizzicato, Full Orchestra</td></tr>
+  <tr><td>Brass &amp; Winds</td><td class="num">42</td><td class="num">6</td><td class="num">36</td><td style="padding-left:8pt">Analog Brass, Brass Stab, Wave Flute, Saxes, Clarinet, Flute, French Horns, Brass Section</td></tr>
+  <tr><td>Leads</td><td class="num">33</td><td class="num">16</td><td class="num">17</td><td style="padding-left:8pt">Supersaw, Soft Lead, Sync, Acid, Chip, Talk and Vox Lead, Theremin, Whistle</td></tr>
+  <tr><td>Plucks &amp; Arps</td><td class="num">17</td><td class="num">17</td><td class="num">0</td><td style="padding-left:8pt">Analog, Bell, Digital, Trance and Vowel Pluck, Rave Stab, Sparkle Arp</td></tr>
+  <tr><td>Bells &amp; Mallets</td><td class="num">31</td><td class="num">17</td><td class="num">14</td><td style="padding-left:8pt">Vibraphone, Marimba, Kalimba, Celesta, Glockenspiel, Music Box, Tubular Bells</td></tr>
+  <tr><td>World</td><td class="num">21</td><td class="num">12</td><td class="num">9</td><td style="padding-left:8pt">Handpan, Koto, Oud, Banjo, Mandolin, Ukulele, Concert Harp, Steel Drum, Sitar</td></tr>
+  <tr><td>Textures &amp; FX</td><td class="num">70</td><td class="num">11</td><td class="num">59</td><td style="padding-left:8pt">Drone, Singing Bowl, Glass Harp, Spectral Texture, Noise Sweep, atmospheres and effects</td></tr>
+  <tr><td>Sampled voice</td><td class="num">6</td><td class="num">6</td><td class="num">0</td><td style="padding-left:8pt">My Voice, Voice Pad, Choir, Bass, Bells and Stab: all played with your own recorded note</td></tr>
+  <tr><td>Drums</td><td class="num">27</td><td class="num">14</td><td class="num">13</td><td style="padding-left:8pt">808, 909, House, Techno, Trap, Boom Bap, Lofi, Live, Rock, Disco, DNB, Garage, Electro, Minimal</td></tr>
+  <tr><td>Percussion</td><td class="num">19</td><td class="num">4</td><td class="num">15</td><td style="padding-left:8pt">Tambourine, Percussion set, Log Drum, Timpani, Taiko, Agogo, Castanets</td></tr>
+</table>
+
+<h2>The instruments behind them</h2>
+<table>
+  <tr><th style="width:19%">Instrument</th><th class="num" style="width:8%">Sounds</th><th style="width:27%;padding-left:8pt">Good for</th><th>Its own controls</th></tr>
+  <tr><td>Analog synth</td><td class="num">58</td><td style="padding-left:8pt">Pads, basses, leads, plucks, synth brass</td><td>Two oscillators, pulse width, ring mod and FM, filter type and envelope, drive, a tempo-synced LFO to filter, pitch or volume, unison, glide, sub and noise (25)</td></tr>
+  <tr><td>Wavetable synth</td><td class="num">40</td><td style="padding-left:8pt">Evolving, vocal, glassy and digital sounds</td><td>Wavetable and position, position sweep and drift, a second wavetable, plus the filter, LFO and unison set (28)</td></tr>
+  <tr><td>String model</td><td class="num">30</td><td style="padding-left:8pt">Acoustic and electric guitars, basses, harps, world strings</td><td>Pluck position, pick hardness, pick or finger, palm mute, sustain, body, pickup, amp and gain, 12-string doubling (12)</td></tr>
+  <tr><td>Piano &amp; mallet model</td><td class="num">27</td><td style="padding-left:8pt">Pianos, vibraphone, marimba, bells, bowls</td><td>Hammer noise, touch, damping, string stiffness, strike position, shimmer, motor tremolo, let it ring (10)</td></tr>
+  <tr><td>FM keys</td><td class="num">15</td><td style="padding-left:8pt">Rhodes, Wurli, DX piano, clav, house piano, FM and slap bass</td><td>The common controls below</td></tr>
+  <tr><td>Drawbar organ</td><td class="num">9</td><td style="padding-left:8pt">Hammond, gospel, church</td><td>Key click, tone, chorus depth; the Leslie is in the effects</td></tr>
+  <tr><td>Drum machine</td><td class="num">16</td><td style="padding-left:8pt">14 synthesised kits, tambourine, percussion</td><td>Shaped with effects</td></tr>
+  <tr><td>Voice sampler</td><td class="num">6</td><td style="padding-left:8pt">Your own voice as an instrument</td><td>Stacked copies, spread, octave, skip the start (4)</td></tr>
+  <tr><td>Sampled</td><td class="num">274</td><td style="padding-left:8pt">Real recorded instruments: orchestra, saxes, acoustic kits</td><td>Shaped with effects</td></tr>
+</table>
+<p class="small"><strong>Common controls</strong> on the synths and models: attack, decay, sustain, release, filter cutoff or brightness, resonance, detune. On the string and piano models they carry the names that fit, for example <em>Ring time</em>, <em>Damper time</em> and <em>Hardness</em>. Two more kinds of track have no sound of their own: a sung loop (your recorded voice) and <em>External MIDI</em>, which plays an instrument in another program.</p>
+
+<h2>Browsing: hear sounds in the song, not alone</h2>
+<div class="cols w40">
+  <figure><img src="img/browser.jpg" alt="The sound library"><figcaption>The library, opened with <kbd>+</kbd> in the Band group.</figcaption></figure>
+  <div>
+    <p>Open the library by clicking a track's sound name (to change that track) or <kbd>+</kbd> in the Band group (to add a track).</p>
+    <table class="plain">
+      <tr><th style="width:36%">Do this</th><th>To</th></tr>
+      <tr><td>Type in the search field</td><td>Find by name or by word: <em>warm</em>, <em>pluck</em>, <em>808</em>, <em>choir</em></td></tr>
+      <tr><td>Click a family</td><td>Narrow the list</td></tr>
+      <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Audition: the track plays each sound in the running loop</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td>Keep the sound and close</td></tr>
+      <tr><td>The star</td><td>Add to <em>Favourites</em> (remembered by this browser)</td></tr>
+      <tr><td><em>Surprise me</em></td><td>Pick one at random from the list shown</td></tr>
+    </table>
+    <p>The label on the right of each row names the instrument behind the sound, so you know how far it can be reshaped. A whole browse counts as one history step: one undo returns to the sound you started with. If the loop is stopped, the track plays a short phrase so you still hear each sound.</p>
+  </div>
+</div>
+
+<h2>Shaping a sound</h2>
+<div class="cols w36">
+  <figure><img src="img/insp-sound.jpg" alt="The Sound tab"><figcaption>The Sound tab of a wavetable pad.</figcaption></figure>
+  <div>
+    <p>Open a track with <kbd>···</kbd> and stay on the <em>Sound</em> tab. The top block holds the common controls, the block below the controls of this particular instrument. Changes are heard while you drag.</p>
+    <table class="plain">
+      <tr><th style="width:24%">Button</th><th>What it does</th></tr>
+      <tr><td><strong>Browse</strong></td><td>Opens the library for this track.</td></tr>
+      <tr><td><strong>Mutate</strong></td><td>Nudges every setting a little. You get a cousin of the sound; press again for another.</td></tr>
+      <tr><td><strong>Surprise</strong></td><td>Switches to another sound of the same family.</td></tr>
+      <tr><td><strong>Reset</strong></td><td>Back to the sound as it came.</td></tr>
+    </table>
+    <p>Helium can reach the same controls: <q>make it wobble on the half bar</q>, <q>more pick attack</q>, <q>palm-mute the guitar</q>, <q>let the piano ring</q>.</p>
+    <div class="tip"><b>For variety, think in three steps.</b> Pick the instrument family that has the right character, choose a preset close to the goal, then use <em>Mutate</em> or two or three sliders. The analog and wavetable synths differ most in movement: try LFO length, wavetable position and drift before reaching for effects.</div>
+    <h3>More sampled sounds</h3>
+    <p>Any SoundFont file (<code>.sf2</code>) placed in <code>assets/soundfonts/</code> joins the library at the next start. <code>python -m scripts.fetch_sounds --list</code> shows free ones that can be downloaded: larger pianos, guitars and a bigger General MIDI set.</p>
+  </div>
+</div>
+
+<!-- ============================================================ 7 -->
+<h1 id="c7"><span class="n">Chapter 7</span>Lines</h1>
+<p class="lede">The line is what a track plays. A style writes it for you and keeps it in step with the chords.</p>
+
+<h2>The 88 playing styles</h2>
+<table>
+  <tr><th style="width:15%">Role</th><th class="num" style="width:6%">No.</th><th style="padding-left:8pt">Styles</th></tr>
+  <tr><td>Chords</td><td class="num">24</td><td style="padding-left:8pt">disco pad, sustained pad, string swells, organ chops, house piano stabs, funk chops, rhodes comp, offbeat stabs, reggae skank, trance gate, pulse 8ths, garage stabs, piano ballad, piano pop, piano broken chords, piano stride, brass hits, guitar strum, guitar slow strum, guitar fingerpick, guitar funk chops, guitar skank, power chords, palm mute chug</td></tr>
+  <tr><td>Bass</td><td class="num">16</td><td style="padding-left:8pt">synth bass octaves, funk slap bass, funk fingered, root eighths, picked eighths, house offbeat bass, deep house bass, walking bass, motown bass, reggae bass, boom bap bass, trap 808 bass, sub long, reese long, acid 16th, rolling 16th</td></tr>
+  <tr><td>Arpeggio</td><td class="num">13</td><td style="padding-left:8pt">sparkle arp, arp up, arp up-down, arp octaves, arp random, pluck sequence, bell ostinato, music box, guitar arpeggio, harp arpeggio, marimba pattern, kalimba pattern, handpan groove</td></tr>
+  <tr><td>Melody</td><td class="num">6</td><td style="padding-left:8pt">melody motif, lead riff, counter melody, vibes melody, guitar riff, piano melody</td></tr>
+  <tr><td>Drums</td><td class="num">19</td><td style="padding-left:8pt">disco, house 909, techno drive, minimal techno, electro beat, funk break, breakbeat, boom bap, lofi beat, trap 808, drill beat, dnb break, garage 2-step, rock basic, reggaeton, afrobeat, four on the floor, half time, synthwave</td></tr>
+  <tr><td>Percussion</td><td class="num">10</td><td style="padding-left:8pt">tambourine, shaker, hats, triangle, conga groove, bongo groove, cowbell disco, clave son, clap offbeat, snaps on 2 and 4</td></tr>
+</table>
+<p>Guitar styles play real chord shapes and spread the strings a few milliseconds apart, like a hand moving across them. Each sound knows which style suits it: add a <em>Nylon Guitar</em> and it fingerpicks, add an <em>Upright Bass</em> and it walks. You can always choose another.</p>
+
+<h2>Written lines</h2>
+<p>When a style is not what you want, ask for notes: <q>write a call-and-response melody on the vibes</q>, <q>a drum fill in the last bar</q>, <q>a bassline that follows my hum</q>. Helium writes the notes itself, can read any track's notes back, and can transpose, shift, reverse or rewrite them. A track with written notes keeps them when the chords change; a track with a style adapts.</p>
+
+<h2>Which kind of line, when</h2>
+<table>
+  <tr><th style="width:22%">Kind</th><th style="width:39%">Use it when</th><th>Keep in mind</th></tr>
+  <tr><td>A style</td><td>You want a part that works at once and keeps following the song</td><td>Changing chords, busyness or length rewrites it</td></tr>
+  <tr><td>Written notes</td><td>You want a specific riff, hook or fill and can describe it</td><td>Stays as written when the chords change; ask for a rewrite</td></tr>
+  <tr><td>A hummed or beatboxed take</td><td>The part is in your head and faster to perform than to describe</td><td>The take is kept, so the reading can be changed later</td></tr>
+</table>
+
+<h2>The Line tab</h2>
+<div class="cols w40">
+  <figure><img src="img/insp-line.jpg" alt="The Line tab"><figcaption>The Line tab of a track that plays a style.</figcaption></figure>
+  <div>
+    <table class="plain">
+      <tr><th style="width:27%">Control</th><th>What it does</th></tr>
+      <tr><td><strong>Style</strong></td><td>The playing style, from the list for this role.</td></tr>
+      <tr><td><strong>Busyness</strong></td><td>How many notes: from sparse to busy.</td></tr>
+      <tr><td><strong>Octave</strong></td><td>Moves the whole part up or down, two octaves each way.</td></tr>
+      <tr><td><strong>Length</strong></td><td>1, 2, 4, 8 or 16 bars.</td></tr>
+      <tr><td><strong>Another take</strong></td><td>Same style, different notes. Press until one sits right.</td></tr>
+    </table>
+    <h3>Editing the notes</h3>
+    <p>These work on every line, generated, written or hummed. Written and hummed lines also have <em>Octave up</em> and <em>Octave down</em> here.</p>
+    <table class="plain">
+      <tr><td style="width:36%"><strong>Double time, Half time</strong></td><td>Play the line twice as fast or half as fast.</td></tr>
+      <tr><td><strong>Quantize</strong></td><td>Pull the notes onto the grid.</td></tr>
+      <tr><td><strong>Humanize</strong></td><td>Loosen timing and touch slightly.</td></tr>
+      <tr><td><strong>Thin out</strong></td><td>Remove some of the less important notes.</td></tr>
+      <tr><td><strong>Legato, Staccato</strong></td><td>Make the notes long and connected, or short.</td></tr>
+    </table>
+  </div>
+</div>
+<!-- ============================================================ 8 -->
+<h1 id="c8"><span class="n">Chapter 8</span>Your voice as an instrument</h1>
+<p class="lede">Four kinds of take. Each lands on its own track, so nothing you hummed or sang is ever overwritten by the next idea.</p>
+
+<table>
+  <tr><th style="width:17%">Take</th><th style="width:15%">Key</th><th style="width:14%">Length</th><th style="width:25%">Becomes</th><th>Later you can</th></tr>
+  <tr><td>Hum a melody</td><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>2 / 4 / 8 bars</td><td>Notes on a new <code>hum</code> track</td><td>Change the sound, re-read the take, edit the notes</td></tr>
+  <tr><td>Beatbox a beat</td><td><kbd>B</kbd> / <kbd>Shift</kbd>+<kbd>B</kbd></td><td>2 / 4 / 8 bars</td><td>A drum pattern on a new <code>beat</code> track</td><td>Change the kit, re-read the take, edit the hits</td></tr>
+  <tr><td>Sample my voice</td><td><kbd>+</kbd> in <em>Hummed</em></td><td>1 bar</td><td>An instrument on a new <code>voice</code> track</td><td>Choose among six voice sounds, change its line</td></tr>
+  <tr><td>Sing a loop</td><td><kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd> / <kbd>Alt</kbd>+<kbd>V</kbd></td><td>4 / 8 bars / the whole loop</td><td>Looped audio on a new <code>vocal</code> track</td><td>Change the voice chain, tuning and harmonies</td></tr>
+</table>
+
+<h2>How a take works</h2>
+<ol class="steps">
+  <li>You press the key (or ask Helium). The take starts <strong>at the top of the loop</strong> it plays over, so an 8-bar take covers an 8-bar melody from bar one. The screen counts the bars until then; the last is the <strong>count-in</strong>.</li>
+  <li>You perform for the bars shown. The band keeps playing, which is why headphones matter.</li>
+  <li>The take is saved and analysed while the music carries on, and the result joins the loop on the next bar.</li>
+</ol>
+<p><kbd>Esc</kbd> cancels at any point. To redo a take in the same slot, open the track and press <em>Hum it again</em>, <em>Beatbox again</em>, <em>Sample again</em> or <em>Sing it again</em>. Pressing the key again creates a new slot instead: that is how you layer.</p>
+
+<h2>Hummed melodies</h2>
+<div class="cols w40">
+  <figure><img src="img/insp-hum.jpg" alt="The Line tab of a hummed track"><figcaption><em>Your hum</em> re-reads the kept take. Nothing is recorded again.</figcaption></figure>
+  <div>
+    <p>The studio follows the pitch of your voice, cuts it into notes and puts them in key and in time. Each new hum gets a different instrument (a soft lead, a flute, a vocal lead, a thumb piano and so on), so two layered hums do not blur together. Change it like any other sound.</p>
+    <p>The original take is kept. If the result is not what you meant, change how it is read instead of humming again:</p>
+    <table class="plain">
+      <tr><th style="width:30%">Setting</th><th>Choices</th></tr>
+      <tr><td><strong>Rhythm grid</strong></td><td>Quarter, eighth or sixteenth notes. Use a coarser grid for slow melodies.</td></tr>
+      <tr><td><strong>Pitch snaps to</strong></td><td><em>Notes of the key</em> (safe), <em>Notes of the chord</em> (always consonant), <em>Any note</em> (exactly what you hummed).</td></tr>
+      <tr><td><strong>Tightness</strong></td><td>100% puts every note on the grid. Lower keeps your own feel.</td></tr>
+    </table>
+    <div class="tip"><b>For clean readings:</b> hum on a syllable with a clear start, like <q>da</q> or <q>doo</q>, one note at a time, at a steady volume. Give every repeated note its own <q>da</q>: that is how the studio tells <q>da-da-da</q> from one long note. Two bars are easier to get right than eight.</div>
+  </div>
+</div>
+
+<h2>Beatboxed drums</h2>
+<p>The studio finds each hit and sorts the hits by how bright they sound: the low ones become the <strong>kick</strong>, the noisy middle ones the <strong>snare</strong>, the short bright ones the <strong>hi-hat</strong>. Make the three clearly different, for example <q>boom</q>, <q>kah</q> and <q>ts</q>, and keep them short. The pattern plays on a drum kit you can swap like any sound, and the same <em>Rhythm grid</em> and <em>Tightness</em> settings re-read the take.</p>
+
+<h2>Your voice as a playable instrument</h2>
+<p>Choose <em>Sample my voice</em> and sing <strong>one long, steady note</strong> (<q>aaah</q>) for a bar. The studio finds its pitch and turns it into an instrument that plays chords and melodies with your voice. Six sounds use the sample in different ways: <em>My Voice</em>, <em>Voice Pad</em>, <em>Voice Choir</em>, <em>Voice Bass</em>, <em>Voice Bells</em> and <em>Voice Stab</em>. A new voice track plays the chords; give it another style or let Helium write it a line.</p>
+
+<h2>Sung loops and the voice chains</h2>
+<div class="cols w40">
+  <figure><img src="img/insp-voice.jpg" alt="The Voice tab"><figcaption>The Voice tab of a sung loop.</figcaption></figure>
+  <div>
+    <p>A sung loop keeps the sound of your voice and repeats it in time. The <em>Character</em> menu puts it through one of 26 chains; the controls below fine-tune it. The untouched recording is kept, so every change is made from the original, never on top of an earlier effect. <strong>Sing the whole loop</strong> (<kbd>Alt</kbd>+<kbd>V</kbd>, or the <kbd>+</kbd> of <em>Voice</em>) records as many bars as what is playing, up to 16, so the vocal covers the full melody.</p>
+    <table>
+      <tr><th style="width:22%">Group</th><th>Chains</th></tr>
+      <tr><td>Clean</td><td>Dry studio, Warm tube, Double track</td></tr>
+      <tr><td>Tuned</td><td>Hard tune, Soft tune, Bright pop</td></tr>
+      <tr><td>Stacks</td><td>Lush choir, Gospel stack, Barbershop</td></tr>
+      <tr><td>Robots</td><td>Robot vocoder, Talkbox, Alien</td></tr>
+      <tr><td>Character</td><td>Whisper, Deep voice, Helium, Monster</td></tr>
+      <tr><td>Lo-fi</td><td>Telephone, Megaphone, AM radio, Tape wobble, Underwater</td></tr>
+      <tr><td>Space</td><td>Cathedral, Dream shimmer, Slapback</td></tr>
+      <tr><td>Rhythm</td><td>Stutter gate, Reverse</td></tr>
+    </table>
+  </div>
+</div>
+<table class="plain">
+  <tr><th style="width:19%">Control</th><th>What it does</th></tr>
+  <tr><td><strong>Pitch</strong></td><td>Moves the whole voice up or down in semitones.</td></tr>
+  <tr><td><strong>Voice size</strong></td><td>Makes the voice sound larger or smaller without changing the notes.</td></tr>
+  <tr><td><strong>Auto-tune</strong></td><td>How strongly notes are pulled to pitch. Low is a gentle correction, full is the hard-tuned effect.</td></tr>
+  <tr><td><strong>Tune glide</strong></td><td>How fast the voice moves to the corrected note. Fast sounds robotic, slow sounds natural.</td></tr>
+  <tr><td><strong>Tune to</strong></td><td><em>Key</em>: the notes of the scale. <em>Chords</em>: the notes of the chord that is sounding. <em>Any note</em>: the nearest semitone.</td></tr>
+  <tr><td><strong>Doubler</strong></td><td>Adds a second, slightly different copy for width.</td></tr>
+  <tr><td><strong>Stutter, Reverse</strong></td><td>Chops the loop in time on a sixteenth, eighth or quarter; plays the loop backwards.</td></tr>
+  <tr><td><strong>Harmonies</strong></td><td>Adds voices in key: third, fifth, sixth, low third, octave up, octave down. Combine them freely.</td></tr>
+</table>
+
+<!-- ============================================================ 9 -->
+<h1 id="c9"><span class="n">Chapter 9</span>Effects and mixing</h1>
+<p class="lede">Every track has the same rack of effects in four groups. A dot on a group shows that something in it is switched on.</p>
+
+<div class="cols w40">
+  <div>
+    <figure><img src="img/insp-fx.jpg" alt="Effects, Tone group"><figcaption>The <em>Tone</em> group.</figcaption></figure>
+    <figure><img src="img/insp-fx-space.jpg" alt="Effects, Space group"><figcaption>The <em>Space</em> group, with pan.</figcaption></figure>
+  </div>
+  <div>
+    <table>
+      <tr><th style="width:23%">Group</th><th>Controls</th></tr>
+      <tr><td>Tone</td><td><strong>Low-pass</strong> and <strong>High-pass</strong> filters, <strong>Lows</strong> and <strong>Highs</strong> (two-band EQ), <strong>Drive</strong> (warmth to distortion), <strong>Crush</strong> (lo-fi grit)</td></tr>
+      <tr><td>Movement</td><td><strong>Chorus</strong>, <strong>Phaser</strong> with speed, <strong>Tremolo</strong> (volume pulsing in time), <strong>Auto-pan</strong> (left and right in time), <strong>Filter sweep</strong> with a rate from an eighth note to four bars, <strong>Leslie</strong> rotating speaker, slow or fast</td></tr>
+      <tr><td>Space</td><td><strong>Pan</strong>, <strong>Width</strong>, <strong>Echo</strong> with a time in note values and a number of repeats, <strong>Reverb</strong> with room size</td></tr>
+      <tr><td>Dynamics</td><td><strong>Compressor</strong> (evens out loud and quiet), <strong>Pump</strong> (ducks the track on the beat, the dance-music breathing effect)</td></tr>
+    </table>
+    <p><em>Reset</em> puts every effect of the track back to how a new track starts. All rates are in note values, so movement always follows the tempo.</p>
+    <h3>Mixing</h3>
+    <ul>
+      <li><strong>Levels</strong> are set with the fader on each strip. New sounds arrive at matched loudness, so swapping a sound does not upset the balance.</li>
+      <li><strong>Mute and solo</strong> act at once. A sound you audition is heard even when its track is muted.</li>
+      <li><strong>The master</strong> has a gentle glue compressor and a soft clipper, so the mix stays under full scale. The master volume is in the settings.</li>
+    </ul>
+    <h3>At the bottom of every inspector</h3>
+    <table class="plain">
+      <tr><td style="width:27%"><strong>Duplicate</strong></td><td>Copies the track with its sound, line and effects. Good for layering two sounds on one line.</td></tr>
+      <tr><td><strong>MIDI out</strong></td><td>Also sends the track's notes to other programs, through a virtual MIDI port named <em>Helium Studio</em>.</td></tr>
+      <tr><td><strong>Remove</strong></td><td>Deletes the track. Undo brings it back.</td></tr>
+    </table>
+  </div>
+</div>
+<div class="tip"><b>Effects by voice.</b> Helium knows effect looks by name: <q>underwater</q>, <q>telephone</q>, <q>dub delay</q>, <q>make everything pump</q>, <q>wider</q>, <q>drier</q>. <q>On all tracks</q> applies a change to every track at once.</div>
+
+<!-- ============================================================ 10 -->
+<h1 id="c10"><span class="n">Chapter 10</span>Scenes</h1>
+<p class="lede">A scene remembers who plays what. Eight of them are enough for intro, verse, chorus, bridge, breakdown and outro.</p>
+
+<figure style="width:66%"><img src="img/topbar.jpg" alt="Transport, chord strip and scenes"><figcaption>The scene slots sit under the chord strip. <em>Chorus</em> is playing.</figcaption></figure>
+
+<h2>What a scene stores</h2>
+<table class="plain">
+  <tr><th style="width:50%">Stored in the scene</th><th>Shared by all scenes</th></tr>
+  <tr><td>Which tracks play and which are silent<br>The notes, style and length of every track<br>The chord progression</td><td>The sound of each track<br>Effects and levels<br>Tempo and key</td></tr>
+</table>
+<p>So a chorus can have other chords, a busier bass and an extra melody, while the instruments stay the same band. A track you add later stays silent in the scenes saved before it existed. A sung loop is the same recording in every scene; the scene only decides whether it is heard.</p>
+
+<h2>Using them</h2>
+<table class="plain">
+  <tr><th style="width:33%">Do this</th><th>To</th></tr>
+  <tr><td><kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>8</kbd>, or click an empty slot</td><td>Save what is playing now as that scene</td></tr>
+  <tr><td><kbd>1</kbd>…<kbd>8</kbd>, or click a filled slot</td><td>Launch it. It blinks, then the whole band switches on the next bar line.</td></tr>
+  <tr><td>Right-click or long-press a slot</td><td>Menu: <em>Launch</em>, <em>Save over it</em>, <em>Rename</em>, <em>Clear</em></td></tr>
+  <tr><td>Say it</td><td><q>Save this as the chorus.</q> · <q>Go to the breakdown.</q> · <q>Clear scene 4.</q></td></tr>
+</table>
+
+<h2>From loop to song</h2>
+<ol class="steps">
+  <li>Build the fullest part first, usually the chorus. Save it and name it.</li>
+  <li>Take things away for the verse: mute the lead, thin out the drums, make the bass calmer. Save it in another slot.</li>
+  <li>Make a breakdown (no drums, pad and voice only) and an intro (two or three tracks). Save each.</li>
+  <li>If the bridge needs other chords, change the progression and save that as its own scene.</li>
+  <li>Play the song: launch the scenes in order with the number keys. Each switch waits for the bar line.</li>
+</ol>
+<div class="tip"><b>Scenes are also the safest way to experiment.</b> Save a scene before a bold change. If you like the result, save it in a second slot and compare the two with two keys.</div>
+<div class="note"><b>Good to know.</b> Launching a scene is a step in the history like any other, so undo also takes you back to the previous section. Scenes switch by hand; an automatic order with bar counts is not built yet (see chapter 16).</div>
+
+<!-- ============================================================ 11 -->
+<h1 id="c11"><span class="n">Chapter 11</span>History and the command log</h1>
+<p class="lede">The panel on the right answers two questions: what did I ask for, and how did the session get here.</p>
+
+<div class="cols">
+  <div>
+    <figure><img class="clip" src="img/commands.jpg" alt="The Commands tab"><figcaption><strong>Commands.</strong> One entry per request.</figcaption></figure>
+    <p>For each request: your words or the action, the tools that ran with their settings, the result of each, and how long it took. Failed steps are shown in red with the reason. Entries from earlier runs are kept and shown above a divider, so you can see what you did yesterday.</p>
+  </div>
+  <div>
+    <figure><img class="clip" src="img/history.jpg" alt="The History tab"><figcaption><strong>History.</strong> One line per step.</figcaption></figure>
+    <p>Every step with a short description of what changed (<em>+ mallets (Vibraphone)</em>, <em>drums: muted</em>). The icon shows where it came from: voice, typed, a click, a take or a scene. The glowing dot marks where you are.</p>
+  </div>
+</div>
+
+<h2>Going back</h2>
+<table class="plain">
+  <tr><th style="width:36%">Do this</th><th>To</th></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Undo or redo one step</td></tr>
+  <tr><td>Click any step in <em>History</em></td><td>Jump straight there. Steps after it turn grey and can be redone by clicking them.</td></tr>
+  <tr><td>Click <em>Session start</em></td><td>Undo everything since the studio was started</td></tr>
+  <tr><td>Say <q>undo</q> or <q>undo the last three</q></td><td>The same, by voice</td></tr>
+</table>
+<div class="note"><b>Two things to know.</b> If you go back and then change something, the greyed-out steps are dropped, as in any undo system. And the history covers the current run: after a restart the session and the command log are restored, but the list of steps starts fresh.</div>
+
+<!-- ============================================================ 12 -->
+<h1 id="c12"><span class="n">Chapter 12</span>Sessions, export and settings</h1>
+<p class="lede">The buttons at the top right: saving your work, bouncing it to files, and the few settings that matter.</p>
+
+<h2>Sessions</h2>
+<p>The studio saves the current session by itself a moment after every change and opens it again at the next start. In the sessions menu you can also <strong>save under a name</strong>, <strong>open</strong> a saved session and start a <strong>new session</strong>. An empty session offers the starters:</p>
+<table class="plain">
+  <tr><th style="width:24%">Starter</th><th style="width:26%">Tempo and key</th><th>Band</th></tr>
+  <tr><td>Midnight disco</td><td>118 BPM, D minor</td><td>Strings and slap bass</td></tr>
+  <tr><td>Piano house</td><td>124 BPM, A minor</td><td>909 drums and M1 piano</td></tr>
+  <tr><td>Lo-fi afternoon</td><td>78 BPM, F major</td><td>Rhodes and dusty drums</td></tr>
+  <tr><td>Pocket funk</td><td>102 BPM, E dorian</td><td>Clav chops and a break</td></tr>
+  <tr><td>Neon drive</td><td>96 BPM, C minor</td><td>Supersaw and arps</td></tr>
+  <tr><td>Porch session</td><td>92 BPM, G major</td><td>Strummed guitar, piano and upright bass</td></tr>
+  <tr><td>Night drive trap</td><td>140 BPM, F minor</td><td>808, bells and a dark pad</td></tr>
+  <tr><td>Garage rock</td><td>132 BPM, E minor</td><td>Power chords and a riff</td></tr>
+  <tr><td>Slow tide</td><td>72 BPM, D lydian</td><td>Ambient, no drums</td></tr>
+</table>
+
+<h2>Export</h2>
+<p>The download button bounces the session in full quality, away from the live engine. Choose <strong>Mix</strong> (one stereo WAV), <strong>Stems</strong> (a WAV per track), <strong>MIDI</strong> (a multi-track file) or <strong>Everything</strong>. The files go to a new folder in <code>data/exports/</code>, together with the session file. Or say <q>bounce the stems</q>.</p>
+
+<h2>Settings</h2>
+<table class="plain">
+  <tr><th style="width:24%">Setting</th><th>What it is for</th></tr>
+  <tr><td><strong>Master volume</strong></td><td>Overall loudness.</td></tr>
+  <tr><td><strong>Recording latency</strong></td><td>How late your microphone signal arrives, in milliseconds (default 60). If takes sit early or late against the beat, change it, or press <strong>Calibrate</strong> with speakers on: the studio measures the delay itself.</td></tr>
+  <tr><td><strong>Microphone</strong></td><td><em>Studio</em> uses the computer's input directly and is needed for the desktop hotkeys. <em>Browser</em> uses the browser's microphone. <em>Auto</em> chooses, and avoids opening a Bluetooth headset microphone directly.</td></tr>
+  <tr><td><strong>Input, Output</strong></td><td>Which devices to use.</td></tr>
+  <tr><td><strong>Helium</strong></td><td>Shows the model in use.</td></tr>
+</table>
+
+<!-- ============================================================ 13 -->
+<h1 id="c13"><span class="n">Chapter 13</span>Getting the most out of it</h1>
+<p class="lede">Five ways of working that play to the studio's strengths, and ten habits worth keeping.</p>
+
+<div class="recipe">
+  <h3>A beat in two minutes</h3>
+  <p class="goal">From nothing to a groove you like.</p>
+  <ol class="steps">
+    <li>Say the brief in one sentence: genre, tempo, key, two or three instruments. <q>Lo-fi hip hop at 80 in F major, dusty drums, Rhodes and an upright bass.</q></li>
+    <li>Fix what is wrong, one thing per command: <q>half-time drums</q>, <q>calmer bass</q>, <q>darker keys</q>.</li>
+    <li>Open the drum track's sound and walk through the kits with the arrow keys while it plays.</li>
+    <li>Press <em>Another take</em> on the bass until the line has the right bounce.</li>
+  </ol>
+</div>
+
+<div class="recipe">
+  <h3>From a hummed idea to an arrangement</h3>
+  <p class="goal">You have a melody in your head and nothing else.</p>
+  <ol class="steps">
+    <li>Set tempo and key first (<q>90 BPM, A minor</q>) and start a simple drum loop to hum against.</li>
+    <li>Press <kbd>H</kbd> and hum two bars. If notes are off, open the track and adjust <em>Pitch snaps to</em> and <em>Tightness</em> before humming again.</li>
+    <li>Ask for the harmony: <q>find chords that fit my hum and add a piano playing them</q>.</li>
+    <li>Hum a second line for the bass with <kbd>H</kbd>, then <q>put hum 2 on a finger bass, an octave down</q>.</li>
+    <li>Swap the first hum's sound until it is the hook, then save the scene.</li>
+  </ol>
+</div>
+
+<div class="recipe">
+  <h3>A vocal hook with a stack</h3>
+  <p class="goal">A sung phrase that sounds produced.</p>
+  <ol class="steps">
+    <li>Press <kbd>V</kbd> and sing four bars. Sing it plainly; the chain does the rest.</li>
+    <li>Choose <em>Soft tune</em> first and set <em>Tune to</em> to <em>Chords</em> if the melody moves with the harmony.</li>
+    <li>Press <kbd>V</kbd> again for a second layer, a third or an ad-lib. It lands on <code>vocal_2</code>.</li>
+    <li>Give the layers different chains: the lead <em>Bright pop</em>, the second <em>Lush choir</em>, panned apart in <em>Effects, Space</em>.</li>
+    <li>For a drop, duplicate the lead and set the copy to <em>Stutter gate</em>; keep it muted except in one scene.</li>
+  </ol>
+</div>
+
+<div class="recipe">
+  <h3>Sound design without getting lost</h3>
+  <p class="goal">A sound that is yours, in a few minutes.</p>
+  <ol class="steps">
+    <li>Choose by character, not by name: a wavetable pad for movement, a string model for anything plucked, the analog synth for weight.</li>
+    <li>Press <em>Mutate</em> a few times. Undo the ones you do not like; each is one step.</li>
+    <li>Then move two or three controls on purpose: filter cutoff, LFO length, wavetable position.</li>
+    <li>Add space and movement last, in the effects.</li>
+    <li>Duplicate the track and give the copy a contrasting sound for a layered patch.</li>
+  </ol>
+</div>
+
+<div class="recipe">
+  <h3>Arrange, perform, export</h3>
+  <p class="goal">Turn a good loop into a piece.</p>
+  <ol class="steps">
+    <li>Save the full loop as <em>Chorus</em>. Build <em>Verse</em>, <em>Breakdown</em> and <em>Intro</em> by taking things away, as in chapter 10.</li>
+    <li>Rehearse the order with the number keys. Every switch lands on the bar line.</li>
+    <li>For each scene you want to keep, launch it and export <em>Everything</em>.</li>
+    <li>Line the exported sections up in any timeline software for the final form.</li>
+  </ol>
+</div>
+
+<h2>Ten habits</h2>
+<ol>
+  <li><strong>Headphones on</strong> whenever the microphone is involved.</li>
+  <li><strong>Calibrate the recording latency once</strong> for each audio setup. Tight takes depend on it.</li>
+  <li><strong>Describe results, not operations.</strong> Leave the choice of tool to Helium.</li>
+  <li><strong>One change per command while searching</strong>, several per command once you know.</li>
+  <li><strong>Audition in context.</strong> Walk the library with the arrow keys while the band plays.</li>
+  <li><strong>Mutate before you tweak.</strong> A cousin of a good sound is one click away.</li>
+  <li><strong>Re-read before you re-record.</strong> Grid, snap and tightness fix most hums.</li>
+  <li><strong>Hum for notes, sing for sound.</strong> A hum can become any instrument; a sung loop stays your voice.</li>
+  <li><strong>Save a scene before a bold move</strong>, and name scenes so you can ask for them.</li>
+  <li><strong>Read the command panel</strong> when a result surprises you. It shows exactly what was done.</li>
+</ol>
+
+<!-- ============================================================ 14 -->
+<h1 id="c14"><span class="n">Chapter 14</span>What is inside</h1>
+<p class="lede">A Python program that makes the sound and keeps the song, and a browser interface that talks to it over one connection.</p>
+
+<figure>
+<svg viewBox="0 0 720 328" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#57505f"/></marker></defs>
+  <g font-size="12.5" fill="#1f1b26">
+    <rect x="6" y="8" width="708" height="58" rx="8" fill="#f7f4f8" stroke="#e4dfe8"/>
+    <text x="20" y="30" font-weight="700">Interface (browser)</text>
+    <text x="20" y="48" fill="#57505f">Tracks, inspector, sound library, scenes, command panel, history, 3D stage, browser microphone</text>
+    <line x1="360" y1="66" x2="360" y2="96" stroke="#57505f" marker-end="url(#ar)"/><line x1="372" y1="96" x2="372" y2="66" stroke="#57505f" marker-end="url(#ar)"/>
+    <text x="384" y="85" fill="#8a8392" font-size="11">one WebSocket: commands in, state, levels and history out</text>
+
+    <rect x="6" y="98" width="708" height="222" rx="8" fill="#fff" stroke="#1f1b26"/>
+    <text x="20" y="118" font-weight="700">Studio (Python, on your computer)</text>
+
+    <rect x="20" y="130" width="150" height="76" rx="6" fill="#1c1222"/>
+    <text x="32" y="150" fill="#ffb199" font-weight="700">Agent</text>
+    <text x="32" y="166" fill="#e9dde6" font-size="11">sends your command and</text>
+    <text x="32" y="179" fill="#e9dde6" font-size="11">the session summary to</text>
+    <text x="32" y="192" fill="#e9dde6" font-size="11">the model, gets tool calls</text>
+
+    <rect x="196" y="130" width="150" height="76" rx="6" fill="#1c1222"/>
+    <text x="208" y="150" fill="#ffb199" font-weight="700">Tools (18)</text>
+    <text x="208" y="166" fill="#e9dde6" font-size="11">apply a whole command</text>
+    <text x="208" y="179" fill="#e9dde6" font-size="11">to a copy of the song,</text>
+    <text x="208" y="192" fill="#e9dde6" font-size="11">then commit it once</text>
+
+    <rect x="372" y="130" width="150" height="76" rx="6" fill="#1c1222"/>
+    <text x="384" y="150" fill="#ffb199" font-weight="700">Song state</text>
+    <text x="384" y="166" fill="#e9dde6" font-size="11">tracks, scenes, history</text>
+    <text x="384" y="179" fill="#e9dde6" font-size="11">with descriptions,</text>
+    <text x="384" y="192" fill="#e9dde6" font-size="11">sessions and autosave</text>
+
+    <rect x="548" y="130" width="152" height="76" rx="6" fill="#1c1222"/>
+    <text x="560" y="150" fill="#ffb199" font-weight="700">Audio engine</text>
+    <text x="560" y="166" fill="#e9dde6" font-size="11">instruments, effects, mix;</text>
+    <text x="560" y="179" fill="#e9dde6" font-size="11">new plans switch in on</text>
+    <text x="560" y="192" fill="#e9dde6" font-size="11">the bar line</text>
+
+    <line x1="170" y1="168" x2="194" y2="168" stroke="#57505f" marker-end="url(#ar)"/>
+    <line x1="346" y1="168" x2="370" y2="168" stroke="#57505f" marker-end="url(#ar)"/>
+    <line x1="522" y1="168" x2="546" y2="168" stroke="#57505f" marker-end="url(#ar)"/>
+
+    <rect x="196" y="226" width="326" height="80" rx="6" fill="#f7f4f8" stroke="#e4dfe8"/>
+    <text x="208" y="246" font-weight="700">Microphone and takes</text>
+    <text x="208" y="263" fill="#57505f" font-size="11">capture on the bar line, with latency compensation;</text>
+    <text x="208" y="277" fill="#57505f" font-size="11">hum to notes, beatbox to drums, one note to an</text>
+    <text x="208" y="291" fill="#57505f" font-size="11">instrument, sung loop through a voice chain</text>
+    <line x1="271" y1="226" x2="271" y2="208" stroke="#57505f" marker-end="url(#ar)"/>
+    <text x="279" y="221" fill="#8a8392" font-size="10">results go through the same tools</text>
+
+    <rect x="548" y="226" width="152" height="80" rx="6" fill="#f7f4f8" stroke="#e4dfe8"/>
+    <text x="560" y="246" font-weight="700">Sound card, files</text>
+    <text x="560" y="263" fill="#57505f" font-size="11">live output; export of</text>
+    <text x="560" y="277" fill="#57505f" font-size="11">mix, stems and MIDI</text>
+    <line x1="624" y1="206" x2="624" y2="224" stroke="#57505f" marker-end="url(#ar)"/>
+
+    <rect x="20" y="226" width="150" height="80" rx="6" fill="#fff" stroke="#c24e33" stroke-dasharray="4 3"/>
+    <text x="32" y="246" font-weight="700" fill="#c24e33">Model (outside)</text>
+    <text x="32" y="263" fill="#57505f" font-size="11">the only part that is</text>
+    <text x="32" y="277" fill="#57505f" font-size="11">not on your computer</text>
+    <line x1="89" y1="206" x2="89" y2="224" stroke="#57505f" marker-end="url(#ar)"/><line x1="101" y1="224" x2="101" y2="206" stroke="#57505f" marker-end="url(#ar)"/>
+  </g>
+</svg>
+<figcaption>The parts and how they talk. The interface, the hotkeys and Helium all change the song through the same 18 tools, which is why everything is undoable in the same way.</figcaption>
+</figure>
+
+<div class="cols">
+  <div>
+    <h2 style="margin-top:4pt">The life of a command</h2>
+    <ol class="steps">
+      <li>You hold <kbd>Space</kbd> and speak. The loop gets quieter; your voice is recorded.</li>
+      <li>The agent sends the recording and a compact summary of the session (tracks, sounds, your sound changes, scenes) to the model.</li>
+      <li>The model answers with tool calls, for example one to set the chords and three to add tracks.</li>
+      <li>The tools apply all of them to a private copy of the song. If that works, the copy becomes the song in one commit, with a description of what changed.</li>
+      <li>The engine builds the new instruments and notes in the background and switches to them on the next bar line. The interface receives the new state, the history and the command entry.</li>
+    </ol>
+  </div>
+  <div>
+    <h2 style="margin-top:4pt">The life of a take</h2>
+    <ol class="steps">
+      <li>You press <kbd>H</kbd>. The engine arms a recording that starts on the first bar of the loop: one bar of count-in, then the bars of the take.</li>
+      <li>The microphone signal is lined up with the engine's clock and shifted by the recording latency, so the take is in time with what you heard.</li>
+      <li>The take is written to <code>data/recordings/</code> and analysed: pitch to notes, hits to drums, a note to an instrument, or a voice chain for a sung loop.</li>
+      <li>The result is committed through the tools as one step and joins on the next bar. The raw take stays on disk for re-reading.</li>
+    </ol>
+  </div>
+</div>
+
+<h2>The components, file by file</h2>
+<table>
+  <tr><th style="width:33%">Where</th><th>What it does</th></tr>
+  <tr><td><code>backend/main.py</code></td><td>The web server: serves the interface, the WebSocket, and the small HTTP interface used by the desktop hotkeys.</td></tr>
+  <tr><td><code>backend/studio.py</code></td><td>The conductor. Connects everything: commands, takes, previews, the command log, starters, sessions, what is sent to the interface.</td></tr>
+  <tr><td><code>backend/ai/agent.py</code></td><td>The conversation with the model, the instructions it gets (including the whole sound catalog), and the small keyword parser that works without a key.</td></tr>
+  <tr><td><code>backend/ai/tools.py</code></td><td>The 18 tools and their transaction: all calls of one command succeed together as one step.</td></tr>
+  <tr><td><code>backend/ai/grooves.py</code></td><td>The 88 playing styles, chord voicings for guitar and piano, and which style suits which sound.</td></tr>
+  <tr><td><code>backend/state/</code></td><td>The song model (<code>models.py</code>), the store with undo history, sessions and autosave (<code>store.py</code>), and the wording of each history step (<code>history.py</code>).</td></tr>
+  <tr><td><code>backend/audio/engine.py</code></td><td>The real-time engine: renders 512-sample blocks ahead of the sound card, switches plans on the bar line, runs recordings and previews.</td></tr>
+  <tr><td><code>backend/audio/instruments/</code></td><td>One file per instrument (analog synth, wavetable, string model, piano and mallet model, FM keys, organ, drum machine, voice sampler, SoundFont player) and the library that lists, finds, varies and builds sounds.</td></tr>
+  <tr><td><code>backend/audio/fx_rack.py</code></td><td>The per-track effects and the master chain.</td></tr>
+  <tr><td><code>backend/audio/mic.py</code>, <code>vocal_recorder.py</code></td><td>Microphone input from the computer or the browser, lined up with the engine clock; capture of takes.</td></tr>
+  <tr><td><code>backend/audio/hum_to_midi.py</code>, <code>sampling.py</code>, <code>vocal_fx.py</code></td><td>Humming to notes; beatbox to drums and the voice sample; the 26 voice chains with tuning and harmonies.</td></tr>
+  <tr><td><code>backend/audio/exporter.py</code></td><td>Offline bounce of mix and stems, MIDI export.</td></tr>
+  <tr><td><code>frontend/src/</code></td><td>The interface: track strips and inspector, sound library, scenes, command panel and history, settings, the 3D stage.</td></tr>
+  <tr><td><code>assets/soundfonts/</code></td><td>The sampled instruments (GeneralUser GS, fetched on the first run; more can be added).</td></tr>
+  <tr><td><code>data/</code></td><td>Your work: <code>sessions/</code>, <code>recordings/</code> (every take), <code>exports/</code>, the command log <code>activity.jsonl</code> and <code>settings.json</code>.</td></tr>
+  <tr><td><code>scripts/</code></td><td><code>hotkeys.sh</code> (desktop keys), <code>fetch_sounds.py</code> (more SoundFonts), <code>calibrate_levels.py</code> (loudness matching of presets), <code>e2e_check.py</code> (the end-to-end check).</td></tr>
+</table>
+
+<div class="note"><b>Why it stays in time.</b> The engine has 11.6 milliseconds to produce each block of sound. Anything slow, such as building an instrument, reading a SoundFont or analysing a take, happens on other threads; the audio thread only ever swaps in finished work. In the checks, 99% of blocks were produced in under 3 milliseconds with ten tracks playing.</div>
+
+<!-- ============================================================ 15 -->
+<h1 id="c15"><span class="n">Chapter 15</span>Reference</h1>
+
+<h2 style="margin-top:8pt">Keys</h2>
+<table class="plain">
+  <tr><th style="width:30%">Key</th><th>What it does</th></tr>
+  <tr><td><kbd>Space</kbd> (hold)</td><td>Talk to Helium. Let go to send.</td></tr>
+  <tr><td><kbd>T</kbd></td><td>Tap to talk, hands-free. Sends when you pause; tap again to send now.</td></tr>
+  <tr><td><kbd>/</kbd> or <kbd>Enter</kbd></td><td>Type a command.</td></tr>
+  <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>Hum a melody, 2 / 4 bars, onto a new hummed track. 8 bars: <kbd>+</kbd> menu.</td></tr>
+  <tr><td><kbd>B</kbd> / <kbd>Shift</kbd>+<kbd>B</kbd></td><td>Beatbox a beat, 2 / 4 bars, onto a new drum track. 8 bars: <kbd>+</kbd> menu.</td></tr>
+  <tr><td><kbd>V</kbd> / <kbd>Shift</kbd>+<kbd>V</kbd></td><td>Sing a loop, 4 / 8 bars, onto a new vocal track.</td></tr>
+  <tr><td><kbd>Alt</kbd>+<kbd>V</kbd></td><td>Sing the whole loop: as many bars as what is playing, up to 16.</td></tr>
+  <tr><td><kbd>1</kbd>…<kbd>8</kbd> / <kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>8</kbd></td><td>Launch a scene on the next bar / save what is playing as that scene.</td></tr>
+  <tr><td><kbd>P</kbd></td><td>Play or stop.</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Undo / redo.</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Cancel listening or a take; close a menu.</td></tr>
+  <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> in the library</td><td>Audition sounds / keep the sound.</td></tr>
+</table>
+<p class="small">Single keys are ignored while a text field, a menu or the sound library has the keyboard.</p>
+
+<h2>Hotkeys from anywhere on the desktop</h2>
+<p>With the studio running, the script <code>scripts/hotkeys.sh</code> triggers the main actions while another window has focus. On GNOME, <code>scripts/hotkeys.sh install</code> binds them:</p>
+<table class="plain">
+  <tr><td style="width:33%"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd></td><td>Talk</td><td style="width:33%"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd></td><td>Sing a loop</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>H</kbd></td><td>Hum a melody</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd></td><td>Play or stop</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd></td><td>Beatbox a beat</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> / <kbd>X</kbd></td><td>Undo / cancel</td></tr>
+</table>
+
+
+<div class="keep">
+<h2>The 18 tools</h2>
+<p>These are the only ways the song can change. Helium calls them; the interface and the hotkeys use the same ones.</p>
+<table>
+  <tr><th style="width:31%">Tool</th><th>What it does</th></tr>
+  <tr><td><code>set_session</code></td><td>Tempo, key, mode, swing, chord progression, play and stop.</td></tr>
+  <tr><td><code>generate_groove_track</code></td><td>Creates or rewrites a track with a playing style that follows the chords.</td></tr>
+  <tr><td><code>compose_midi_notes</code></td><td>Writes explicit notes: melodies, basslines, hooks, drum fills.</td></tr>
+  <tr><td><code>change_instrument_patch</code></td><td>Swaps or shapes a track's sound, keeping its notes. Also variations, surprises and reset.</td></tr>
+  <tr><td><code>set_track_fx</code></td><td>Effects on one track or on all.</td></tr>
+  <tr><td><code>mix_and_arrange</code></td><td>Level, pan, mute, solo, duplicate, remove, drop to bass and drums, bring everything back. Mutes and drops can be limited to a number of bars.</td></tr>
+  <tr><td><code>transform_notes</code></td><td>Edits existing notes: transpose, octave, quantize, humanize, double or half time and more.</td></tr>
+  <tr><td><code>get_track_notes</code></td><td>Reads a track's notes, so they can be inspected and edited precisely.</td></tr>
+  <tr><td><code>record_hummed_melody</code></td><td>Count-in, record, turn humming into notes on a new slot or a chosen track.</td></tr>
+  <tr><td><code>reread_hum</code></td><td>Reads a hummed or beatboxed take again with another grid, snap or tightness.</td></tr>
+  <tr><td><code>record_beatbox</code></td><td>Count-in, record, turn beatboxing into a drum pattern.</td></tr>
+  <tr><td><code>sample_voice</code></td><td>Count-in, record one note, make it a playable instrument.</td></tr>
+  <tr><td><code>record_vocal_loop</code></td><td>Count-in, record a bar-locked audio loop of 1 to 16 bars, or as long as the loop that is playing.</td></tr>
+  <tr><td><code>transform_vocal</code></td><td>Voice chain, pitch, voice size, auto-tune, harmonies, doubler, stutter, reverse.</td></tr>
+  <tr><td><code>scene</code></td><td>Save, launch, rename or clear a scene, by number or name.</td></tr>
+  <tr><td><code>undo_last_change</code>, <code>redo_change</code></td><td>Step back or forward in the history.</td></tr>
+  <tr><td><code>export_session</code></td><td>Bounce mix, stems and MIDI.</td></tr>
+</table>
+</div>
+
+<h2>Environment</h2>
+<p>Set in <code>backend/.env</code> or in the shell before <code>./run.sh</code>.</p>
+<table class="plain">
+  <tr><th style="width:37%">Variable</th><th>Meaning</th></tr>
+  <tr><td><code>OPENROUTER_API_KEY</code>, <code>GEMINI_API_KEY</code></td><td>One of them is needed to talk to Helium.</td></tr>
+  <tr><td><code>HELIUM_PROVIDER</code></td><td>Force a provider when both keys are set. <code>none</code> never calls a model.</td></tr>
+  <tr><td><code>HELIUM_THINKING=minimal</code></td><td>Faster answers, a little less musical thought.</td></tr>
+  <tr><td><code>LATENCY_MS</code>, <code>MIC_SOURCE</code></td><td>Start values for recording latency and microphone source.</td></tr>
+  <tr><td><code>SOUNDFONT</code></td><td>Path to a preferred SoundFont file.</td></tr>
+  <tr><td><code>PORT</code>, <code>HOST</code></td><td>Where the studio listens (default <code>127.0.0.1:8000</code>).</td></tr>
+  <tr><td><code>HELIUM_DATA_DIR</code></td><td>Another folder for sessions, takes, exports and the command log.</td></tr>
+  <tr><td><code>AUDIO_OUTPUT_DEVICE=none</code></td><td>Run silently, without a sound card.</td></tr>
+</table>
+
+<div class="keep">
+<h2>Checks, and what they showed</h2>
+<p>Four automatic checks come with the project. None of them uses a key, and the first three neither touch your <code>data/</code> folder nor play through the speakers.</p>
+<pre>.venv/bin/python -m backend.test_features        <span class="c"># every feature, offline</span>
+.venv/bin/python -m scripts.e2e_check            <span class="c"># a real server in a sandbox</span>
+.venv/bin/python -m scripts.e2e_check --takes    <span class="c"># take timing, same sandbox</span>
+.venv/bin/python -m backend.test_jam --offline   <span class="c"># a scripted jam</span></pre>
+</div>
+<table class="plain">
+  <tr><th style="width:27%">Check</th><th>Result on version 2.0.0 (20 December 2026)</th></tr>
+  <tr><td><strong>Feature check</strong></td><td>Pass. Catalog, band building, sound shaping, hum slots and re-reading, beatbox, voice sampling, sung loops, take timing, scenes, history, auditioning. 5,405 audio blocks rendered: 1.3 ms on average, 2.8 ms for 99% of them, 5.3 ms at worst, against a limit of 11.6 ms.</td></tr>
+  <tr><td><strong>End-to-end check</strong></td><td>Pass, 36 checks. A simulated microphone hummed eight notes: all eight arrived on the right beat with the right pitch. All nine simulated beatbox hits became the right drum on the right beat. No audio drop-outs.</td></tr>
+  <tr><td><strong>Take timing</strong></td><td>Pass. Hummed, beatboxed and sung takes of 2, 4 and 8 bars over an 8-bar loop, from a standstill and while playing: each began at the top of its loop and every bar landed in place. A sung loop plays back within 0.2 ms of where it was sung. The music is never held up for more than about 15 ms while a take is analysed.</td></tr>
+  <tr><td><strong>Offline jam</strong></td><td>Pass. Mix peak 0.98 without clipping; every stem loops without a click at the seam.</td></tr>
+  <tr><td><strong>Voice processing</strong></td><td>On a test voice sung 35 cents sharp, auto-tune reduced the typical pitch error from 39 to 9 cents. The voice sampler played within 1 cent of the right pitch from A2 to C5. All 26 voice chains render cleanly.</td></tr>
+</table>
+<div class="note"><b>How to read these numbers.</b> The checks measure: timing, pitch, levels, clicks, and whether each feature does what it claims. They use computer-generated voices and beatbox sounds, not a human. Whether a sound is beautiful, and how well the microphone features follow your own voice in your own room, only your ears can judge.</div>
+
+<h2>Troubleshooting</h2>
+<table class="plain">
+  <tr><th style="width:31%">What you notice</th><th>What to do</th></tr>
+  <tr><td>No sound</td><td>Settings, <em>Output</em>: pick the device. Another program may be holding it.</td></tr>
+  <tr><td>Voice commands do nothing</td><td>A notice says when the key is missing. Allow the microphone in the browser, or set <em>Microphone</em> to <em>Studio</em>.</td></tr>
+  <tr><td>Takes sit early or late</td><td>Settings, <em>Recording latency</em>, or <em>Calibrate</em>.</td></tr>
+  <tr><td>A take waits before it starts</td><td>It waits for the top of the loop. Stop the music first to start after one bar.</td></tr>
+  <tr><td>A hum is read with wrong notes</td><td>Use headphones. Hum on <q>da</q>, one note at a time. Re-read with <em>Any note</em> or <em>Notes of the chord</em>, a coarser grid, or less tightness.</td></tr>
+  <tr><td>Beatbox mixes up snare and hi-hat</td><td>Make the two sounds more different and keep all hits short and equally loud.</td></tr>
+  <tr><td>A sung loop sounds like a phone</td><td>A Bluetooth headset microphone is in use. Use a wired or built-in microphone.</td></tr>
+  <tr><td>Crackling, high engine load</td><td>Fewer unison voices on synth sounds, or fewer tracks. The load is shown at the top right.</td></tr>
+  <tr><td>A scene will not launch</td><td>It is empty. Save into it first; filled slots carry a name or a brighter frame.</td></tr>
+</table>
+
+<!-- ============================================================ 16 -->
+<h1 id="c16"><span class="n">Chapter 16</span>Limits and what could come next</h1>
+<p class="lede">What the studio does not do today, said plainly, and the steps that would take it further.</p>
+
+<h2>Limits today</h2>
+<ul>
+  <li><strong>Loops, not a timeline.</strong> A session is a loop of up to 16 bars with eight scenes. Scenes are switched by hand; there is no automatic song order yet.</li>
+  <li><strong>No recording of a performance.</strong> Export bounces the loop as it is now. Scene changes and live moves you make while playing are not captured as one long file.</li>
+  <li><strong>Scenes share the mix.</strong> Sounds, effects and levels are the same in every scene; only who plays what and the chords differ.</li>
+  <li><strong>History lasts for one run.</strong> The session and the command log survive a restart; the list of undo steps does not.</li>
+  <li><strong>One voice at a time.</strong> Hum reading follows a single melody line, and beatbox reading knows three drums: kick, snare, hi-hat.</li>
+  <li><strong>Sampled sounds and drum kits have no sound controls.</strong> They are shaped with the effects.</li>
+  <li><strong>Tested with synthetic voices.</strong> See the note in chapter 15.</li>
+</ul>
+
+<h2>What could come next</h2>
+<table>
+  <tr><th style="width:27%">Step</th><th>What it would add</th></tr>
+  <tr><td>Song mode</td><td>An ordered list of scenes with bar counts (intro 4, verse 8, chorus 8 ...) that plays through by itself, plus an export of the whole song in one file. The scenes are the foundation; the order and the automatic switching are the missing part.</td></tr>
+  <tr><td>Recording a performance</td><td>A record button that captures everything you do live, scene launches and mutes included, as audio and as stems.</td></tr>
+  <tr><td>Overdub looping</td><td>Keep recording pass after pass onto new layers without pressing a key in between, like a loop pedal.</td></tr>
+  <tr><td>Plugin instruments</td><td>The audio library the engine already uses can host VST3 synthesizers. This was tried successfully with the free Surge XT, which alone has about three thousand presets, but it is not built in yet.</td></tr>
+  <tr><td>A sharper ear</td><td>A newer pitch tracker for humming and auto-tune, for fewer wrong notes on quiet or breathy voices.</td></tr>
+  <tr><td>Bigger sampled instruments</td><td>Free multi-sampled grand pianos, guitars and drum kits can be added as SoundFonts today; a richer set could ship by default.</td></tr>
+</table>
+
+<script>
+for (const t of document.querySelectorAll("table")) {
+  const first = t.rows[0];
+  if (first && first.querySelector("th")) { const h = t.createTHead(); h.appendChild(first); }
+}
+</script>
+</body>
+</html>

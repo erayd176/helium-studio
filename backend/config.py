@@ -1,0 +1,175 @@
+"""Global configuration: audio constants, paths, env keys and persisted user settings."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - dotenv is optional
+    load_dotenv = None
+
+BACKEND_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BACKEND_DIR.parent
+
+if load_dotenv is not None:
+    load_dotenv(BACKEND_DIR / ".env")
+    load_dotenv(ROOT_DIR / ".env")
+
+# ----------------------------------------------------------------------------- audio
+SAMPLE_RATE = 44100
+BLOCK_SIZE = 512                # ~11.6 ms
+QUEUE_BLOCKS = 3                # pre-rendered blocks buffered ahead of the sound card
+BEATS_PER_BAR = 4
+
+# ----------------------------------------------------------------------------- paths
+ASSETS_DIR = ROOT_DIR / "assets"
+SOUNDFONT_DIR = ASSETS_DIR / "soundfonts"
+# HELIUM_DATA_DIR moves sessions, recordings, exports and settings (tests use a throw-away folder)
+DATA_DIR = Path(os.getenv("HELIUM_DATA_DIR") or ROOT_DIR / "data")
+SESSIONS_DIR = DATA_DIR / "sessions"
+EXPORTS_DIR = DATA_DIR / "exports"
+RECORDINGS_DIR = DATA_DIR / "recordings"
+SETTINGS_PATH = DATA_DIR / "settings.json"
+FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
+
+for _d in (SOUNDFONT_DIR, SESSIONS_DIR, EXPORTS_DIR, RECORDINGS_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
+
+SYSTEM_SOUNDFONT_DIRS = [
+    Path("/usr/share/sounds/sf2"),
+    Path("/usr/share/soundfonts"),
+    Path("/usr/local/share/soundfonts"),
+    Path("/opt/homebrew/share/soundfonts"),
+    Path.home() / ".local/share/soundfonts",
+]
+
+# ----------------------------------------------------------------------------- AI
+HELIUM_MODEL = os.getenv("HELIUM_MODEL", "gemini-helium")
+HELIUM_THINKING = os.getenv("HELIUM_THINKING", "low")          # creative composing
+HELIUM_THINKING_FAST = os.getenv("HELIUM_THINKING_FAST", "minimal")  # mix / mute edits
+HELIUM_TIMEOUT_S = float(os.getenv("HELIUM_TIMEOUT_S", "45"))
+VOICE_CONVERSION_WEBHOOK = os.getenv("VOICE_CONVERSION_WEBHOOK", "")
+VOICE_CONVERSION_API_KEY = os.getenv("VOICE_CONVERSION_API_KEY", "")
+
+
+OPENROUTER_URL = os.getenv("OPENROUTER_URL", "https://openrouter.ai/api/v1/chat/completions")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemini-helium")
+
+
+def api_key() -> str:
+    """Google AI key (direct Gemini Interactions API)."""
+    return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+
+
+def openrouter_key() -> str:
+    return os.getenv("OPENROUTER_API_KEY") or ""
+
+
+def provider() -> str:
+    """Which service runs Helium: 'gemini' (Google direct), 'openrouter', or '' (no key).
+    HELIUM_PROVIDER forces one; otherwise a Google key wins over an OpenRouter key."""
+    want = (os.getenv("HELIUM_PROVIDER") or "auto").strip().lower()
+    if want in ("none", "off"):                      # run without the model (tests, offline use)
+        return ""
+    if want == "openrouter":
+        return "openrouter" if openrouter_key() else ""
+    if want == "gemini":
+        return "gemini" if api_key() else ""
+    if api_key():
+        return "gemini"
+    return "openrouter" if openrouter_key() else ""
+
+
+def model_name() -> str:
+    return OPENROUTER_MODEL if provider() == "openrouter" else HELIUM_MODEL
+
+
+# ----------------------------------------------------------------------------- server
+HOST = os.getenv("HOST", "127.0.0.1")
+PORT = int(os.getenv("PORT", "8000"))
+TELEMETRY_HZ = 30
+
+
+def allowed_hosts() -> frozenset[str] | None:
+    """Host names the server answers to, or None for any.
+
+    The studio has no login: it trusts whoever can reach it. On the default loopback address
+    that must not include a web page on some other site, which can make the browser connect
+    to 127.0.0.1 on its behalf. So requests whose Host or Origin names anything but this
+    machine are refused (backend.main.LocalOnly). HELIUM_ALLOWED_HOSTS adds names
+    (comma separated); "*" or binding to all interfaces switches the check off."""
+    extra = {h.strip().lower() for h in (os.getenv("HELIUM_ALLOWED_HOSTS") or "").split(",") if h.strip()}
+    if "*" in extra or HOST in ("0.0.0.0", "::"):
+        return None
+    return frozenset({"127.0.0.1", "localhost", "::1", HOST.lower()} | extra)
+
+# ----------------------------------------------------------------------------- PTT
+PTT_DUCK_DB = -14.0
+PTT_DUCK_LOWPASS_HZ = 500.0
+PTT_SAMPLE_RATE = 16000         # voice commands are sent to Helium as 16 kHz mono WAV
+
+
+def find_soundfont() -> Path | None:
+    """First .sf2 in assets/soundfonts (largest wins), else a system-wide one."""
+    env = os.getenv("SOUNDFONT")
+    if env and Path(env).is_file():
+        return Path(env)
+    local = sorted(SOUNDFONT_DIR.glob("*.sf2"), key=lambda p: p.stat().st_size, reverse=True)
+    if local:
+        return local[0]
+    for d in SYSTEM_SOUNDFONT_DIRS:
+        if d.is_dir():
+            found = sorted(
+                (p for p in d.glob("*.sf2") if p.exists()),
+                key=lambda p: p.stat().st_size,
+                reverse=True,
+            )
+            if found:
+                return found[0].resolve()
+    return None
+
+
+class Settings:
+    """Small persisted key/value store for things the user tunes once (latency, devices)."""
+
+    DEFAULTS: dict = {
+        "latency_ms": float(os.getenv("LATENCY_MS", "60")),
+        "mic_source": os.getenv("MIC_SOURCE", "auto"),      # auto | studio | browser
+        "output_device": os.getenv("AUDIO_OUTPUT_DEVICE") or None,
+        "input_device": os.getenv("AUDIO_INPUT_DEVICE") or None,
+        "master_gain": 0.9,
+        "count_in_bars": 1,
+    }
+
+    def __init__(self, path: Path = SETTINGS_PATH):
+        self._path = path
+        self._lock = threading.Lock()
+        self._data = dict(self.DEFAULTS)
+        if path.is_file():
+            try:
+                self._data.update(json.loads(path.read_text()))
+            except (OSError, ValueError):
+                pass
+
+    def get(self, key: str):
+        with self._lock:
+            return self._data.get(key, self.DEFAULTS.get(key))
+
+    def set(self, key: str, value) -> None:
+        with self._lock:
+            self._data[key] = value
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._path.write_text(json.dumps(self._data, indent=2))
+            except OSError:
+                pass
+
+    def all(self) -> dict:
+        with self._lock:
+            return dict(self._data)
+
+
+settings = Settings()

@@ -1,0 +1,38 @@
+# secrets
+.env
+.env.*
+!.env.example
+backend/.env
+
+# your sessions, takes, exports and settings stay on your machine
+data/
+
+# downloaded sample banks (scripts/fetch_sounds.py); the licence texts stay
+assets/soundfonts/*.sf2
+assets/soundfonts/*.sf3
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# frontend
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# guide build leftovers
+docs/guide-src/guide.build.html
+
+# editors, tools, OS
+.claude/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+*.log

@@ -1,11 +1,15 @@
 """Thread-safe song state with undo/redo and JSON sessions.
 
-All mutations go through `commit()`: it snapshots the previous state for undo, bumps the
+All mutations go through `commit()`: it keeps the previous state for undo, bumps the
 revision and notifies listeners (the audio engine's `sync` and the WebSocket broadcast).
+
+A committed state is never changed again, so states share what did not change: a fader move on
+a song with 16-bar parts and eight scenes copies a few small objects, not thousands of notes.
+Note lists are the shared part. Replace them (`track.notes = [...]`), never edit one in place.
 """
 from __future__ import annotations
 
-import json
+import copy
 import logging
 import re
 import threading
@@ -13,8 +17,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from backend import config
 from backend.config import SESSIONS_DIR
-from backend.state.models import SongState
+from backend.files import write_atomic
+from backend.state.models import NoteEvent, Scene, SceneClip, SongState, Track
 
 log = logging.getLogger("helium.store")
 AUTOSAVE = "_autosave"
@@ -26,6 +32,101 @@ def _safe_name(name: str) -> str:
     return name or time.strftime("session-%Y%m%d-%H%M%S")
 
 
+def _copy_track(t: Track) -> Track:
+    new = t.model_copy()
+    new.patch = t.patch.model_copy(update={"params": dict(t.patch.params)})
+    new.fx = t.fx.model_copy()
+    if t.vocal is not None:
+        new.vocal = t.vocal.model_copy(update={"add_harmonies": list(t.vocal.add_harmonies)})
+    if t.hum is not None:
+        new.hum = t.hum.model_copy()
+    if t.gen is not None:
+        new.gen = copy.deepcopy(t.gen)
+    return new
+
+
+def _copy_scene(sc: Scene) -> Scene:
+    clips = {tid: c.model_copy(update={"gen": copy.deepcopy(c.gen)}) for tid, c in sc.clips.items()}
+    prog = None if sc.progression is None else [s.model_copy() for s in sc.progression]
+    return sc.model_copy(update={"clips": clips, "progression": prog})
+
+
+def working_copy(song: SongState) -> SongState:
+    """A copy to edit: everything is private to it except the note lists, which are shared."""
+    return song.model_copy(update={
+        "progression": [s.model_copy() for s in song.progression],
+        "tracks": {tid: _copy_track(t) for tid, t in song.tracks.items()},
+        "scenes": {slot: _copy_scene(sc) for slot, sc in song.scenes.items()},
+    })
+
+
+class _Notes:
+    """Validates note lists once each. A list that the old state already holds is known to be
+    good and stays the same object, and so does one that a track and a scene have in common."""
+
+    def __init__(self, old: SongState):
+        self.known: dict[int, list[NoteEvent]] = {}
+        for t in old.tracks.values():
+            self.known[id(t.notes)] = t.notes
+        for sc in old.scenes.values():
+            for c in sc.clips.values():
+                self.known[id(c.notes)] = c.notes
+
+    def check(self, notes: list, *same_as: list | None) -> list[NoteEvent]:
+        hit = self.known.get(id(notes))
+        if hit is None:
+            hit = [NoteEvent.model_validate(n.__dict__ if isinstance(n, NoteEvent) else n) for n in notes]
+            for other in same_as:                    # rewritten, but note for note what it was
+                if other is not None and hit == other:
+                    hit = other
+                    break
+            self.known[id(notes)] = self.known[id(hit)] = hit
+        return hit
+
+
+def _validated(new: SongState, old: SongState) -> SongState:
+    """`new` with every value checked and clamped, sharing all that equals `old`."""
+    notes = _Notes(old)
+    keep = [t.notes for t in new.tracks.values()]    # ids stay unique while these are alive
+    keep += [c.notes for sc in new.scenes.values() for c in sc.clips.values()]
+    tracks: dict[str, Track] = {}
+    for tid, t in new.tracks.items():
+        was = old.tracks.get(tid)
+        checked = Track.model_validate({**t.model_dump(exclude={"notes"}), "notes": []})
+        checked.notes = notes.check(t.notes, was.notes if was is not None else None)
+        tracks[tid] = was if was is not None and was == checked else checked
+    scenes: dict[str, Scene] = {}
+    for slot, sc in new.scenes.items():
+        was_sc = old.scenes.get(slot)
+        clips: dict[str, SceneClip] = {}
+        for tid, c in sc.clips.items():
+            was_c = was_sc.clips.get(tid) if was_sc is not None else None
+            cc = SceneClip.model_validate({**c.model_dump(exclude={"notes"}), "notes": []})
+            cc.notes = notes.check(c.notes, was_c.notes if was_c is not None else None)
+            clips[tid] = was_c if was_c is not None and was_c == cc else cc
+        head = Scene.model_validate({**sc.model_dump(exclude={"clips"}), "clips": {}})
+        head.clips = clips
+        scenes[slot] = was_sc if was_sc is not None and was_sc == head else head
+    out = SongState.model_validate({**new.model_dump(exclude={"tracks", "scenes"}), "tracks": {}, "scenes": {}})
+    out.tracks, out.scenes = tracks, scenes
+    del keep
+    return out
+
+
+def _relink(song: SongState) -> None:
+    """Find takes again after the data folder moved: a session names them by full path. A path that
+    is gone is looked up by file name among the recordings."""
+    def find(path: str | None) -> str | None:
+        if not path or Path(path).is_file():
+            return path
+        here = config.RECORDINGS_DIR / re.split(r"[\\/]", path)[-1]
+        return str(here) if here.is_file() else path
+
+    for t in song.tracks.values():
+        t.audio_clip_path, t.raw_clip_path = find(t.audio_clip_path), find(t.raw_clip_path)
+        t.sample_path = find(t.sample_path)
+
+
 class StateStore:
     def __init__(self, sessions_dir: Path = SESSIONS_DIR, autosave: bool = True,
                  describe: Callable[[SongState, SongState], str] | None = None):
@@ -35,12 +136,15 @@ class StateStore:
         # Every entry carries what the history shows: label, detail, source, t.
         self._undo: list[dict] = []
         self._redo: list[dict] = []
+        self._steps = 0
         self._listeners: list[Callable[[SongState], None]] = []
         self._describe = describe
         self.rev = 0
         self.dir = sessions_dir
         self._autosave = autosave
         self._save_timer: threading.Timer | None = None
+        self._save_lock = threading.Lock()
+        self.notice: str | None = None               # something the user should know after a start
 
     # -- observers -----------------------------------------------------------------
     def subscribe(self, fn: Callable[[SongState], None]) -> None:
@@ -56,14 +160,19 @@ class StateStore:
 
     # -- access --------------------------------------------------------------------
     def get(self) -> SongState:
-        """A private deep copy that the caller may mutate and pass back to commit()."""
-        with self._lock:
-            return self._song.model_copy(deep=True)
+        """A copy that the caller may change and pass back to commit(). Its note lists are the
+        live ones: assign a new list to `track.notes`, do not edit the notes themselves."""
+        return working_copy(self._song)
 
     @property
     def song(self) -> SongState:
         """The live state. Treat as read-only."""
         return self._song
+
+    @property
+    def top(self) -> int:
+        """The number of the newest undo step (0 = there is none)."""
+        return self._undo[-1]["n"] if self._undo else 0
 
     @property
     def can_undo(self) -> bool:
@@ -86,10 +195,9 @@ class StateStore:
         """Install `new` as the current state. `coalesce` merges rapid repeats of the same
         kind of edit (a fader drag) into a single undo step."""
         with self._lock:
-            new = SongState.model_validate(new.model_dump())
             old = self._song
-            old_json = old.model_dump_json()
-            if undoable and new.model_dump_json() != old_json:
+            new = _validated(new, old)
+            if undoable and new != old:
                 now = time.monotonic()
                 last = self._undo[-1] if self._undo else None
                 window = 1.5 if (coalesce or '').startswith('mix:') else 900.0
@@ -102,8 +210,9 @@ class StateStore:
                             detail = self._describe(old, new)
                         except Exception:  # pragma: no cover
                             log.exception("could not describe the change")
-                    self._undo.append({"label": label or "edit", "detail": detail, "source": source, "t": time.time(),
-                                       "json": old_json, "coalesce": coalesce, "mono": now})
+                    self._steps += 1
+                    self._undo.append({"n": self._steps, "label": label or "edit", "detail": detail, "source": source, "t": time.time(),
+                                       "song": old, "coalesce": coalesce, "mono": now})
                     del self._undo[:-MAX_UNDO]
                 self._redo.clear()
             self._song = new
@@ -118,10 +227,9 @@ class StateStore:
         if not src:
             return None
         e = src.pop()
-        dst.append({**e, "json": self._song.model_dump_json(), "coalesce": None, "mono": time.monotonic()})
-        restored = SongState.model_validate_json(e["json"])
-        restored.playing = self._song.playing              # undo never touches the transport
-        self._song = restored
+        dst.append({**e, "song": self._song, "coalesce": None, "mono": time.monotonic()})
+        # undo never touches the transport
+        self._song = e["song"].model_copy(update={"playing": self._song.playing})
         self.rev += 1
         return e["label"]
 
@@ -165,23 +273,28 @@ class StateStore:
 
     def save(self, name: str | None = None) -> str:
         name = _safe_name(name or "")
-        with self._lock:
-            data = self._song.model_dump()
-        data["playing"] = False
-        self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / f"{name}.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+        write_atomic(self.dir / f"{name}.json", self._stopped(self._song).model_dump_json(indent=1))
         return name
+
+    @staticmethod
+    def _stopped(song: SongState) -> SongState:
+        return song.model_copy(update={"playing": False})
+
+    @classmethod
+    def _read(cls, path: Path) -> SongState:
+        song = SongState.model_validate_json(path.read_text(encoding="utf-8"))
+        _relink(song)
+        return cls._stopped(song)
 
     def load(self, name: str) -> bool:
         path = self.dir / f"{_safe_name(name)}.json"
         if not path.is_file():
             return False
         try:
-            song = SongState.model_validate_json(path.read_text(encoding="utf-8"))
+            song = self._read(path)
         except Exception as e:
             log.warning("could not load session %s: %s", name, e)
             return False
-        song.playing = False
         self.commit(song, label=f"Loaded “{name}”", source="system")
         return True
 
@@ -189,18 +302,37 @@ class StateStore:
         self.commit(SongState(), label="New session", source="system")
 
     def restore_autosave(self) -> bool:
-        path = self.dir / f"{AUTOSAVE}.json"
-        if not path.is_file():
-            return False
-        try:
-            song = SongState.model_validate_json(path.read_text(encoding="utf-8"))
-        except Exception:
-            return False
-        song.playing = False
-        with self._lock:
-            self._song = song
-            self.rev += 1
-        return True
+        """Bring back the last loop. An autosave that cannot be read is put aside, never
+        overwritten, and the one from the run before takes its place. `self.notice` then holds a
+        line for the user."""
+        path, backup = self.dir / f"{AUTOSAVE}.json", self.dir / f"{AUTOSAVE}.bak"
+        self.notice = None
+        for candidate in (path, backup):
+            if not candidate.is_file():
+                continue
+            try:
+                song = self._read(candidate)
+            except Exception as e:
+                log.warning("could not read %s: %s", candidate.name, e)
+                aside = self.dir / f"{candidate.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
+                try:
+                    candidate.replace(aside)
+                except OSError:  # pragma: no cover
+                    pass
+                self.notice = f"The last loop could not be read. The file is kept as {aside.name} in {self.dir}."
+                continue
+            if candidate is backup:
+                self.notice = "The last loop could not be read, so this is the one from the run before." if self.notice else None
+            else:
+                try:
+                    write_atomic(backup, song.model_dump_json())
+                except OSError:  # pragma: no cover
+                    log.warning("could not write the autosave backup")
+            with self._lock:
+                self._song = song
+                self.rev += 1
+            return True
+        return False
 
     def _schedule_autosave(self) -> None:
         if not self._autosave:
@@ -216,10 +348,7 @@ class StateStore:
         if not self._autosave:              # test rigs and offline renders never touch the saved session
             return
         try:
-            with self._lock:
-                data = self._song.model_dump()
-            data["playing"] = False
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / f"{AUTOSAVE}.json").write_text(json.dumps(data), encoding="utf-8")
+            with self._save_lock:
+                write_atomic(self.dir / f"{AUTOSAVE}.json", self._stopped(self._song).model_dump_json())
         except Exception:  # pragma: no cover
             log.exception("autosave failed")

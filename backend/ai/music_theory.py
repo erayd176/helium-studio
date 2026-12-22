@@ -134,6 +134,18 @@ class Chord:
 _CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b♯♭]?)([^/]*)(?:/\s*([A-Ga-g][#b♯♭]?))?\s*$")
 
 
+def transpose_chord(symbol: str, semitones: int, key: str = "C", mode: str = "major") -> str:
+    """'Bb/D' up 2 -> 'C/E'. `key` and `mode` are where it lands: they decide sharps or flats."""
+    m = _CHORD_RE.match(symbol or "")
+    if not m:
+        return symbol
+    flats = "b" in key[1:] or (key + ("" if mode in ("major", "lydian", "mixolydian") else "m")) in _FLAT_KEYS
+    names = FLAT_NAMES if flats else NOTE_NAMES
+    root = names[(pitch_class(m.group(1) + (m.group(2) or "")) + semitones) % 12]
+    bass = "/" + names[(pitch_class(m.group(4)) + semitones) % 12] if m.group(4) else ""
+    return root + (m.group(3) or "").strip() + bass
+
+
 def parse_chord(symbol: str) -> Chord:
     """'Dm7', 'Fmaj7', 'G', 'Am9', 'C#m7b5', 'Bb/D', 'Esus4', 'A7#9', 'Cadd9', 'F6', 'Bdim7' ..."""
     m = _CHORD_RE.match((symbol or "").replace("6/9", "69"))

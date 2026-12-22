@@ -81,7 +81,9 @@ def save_wav(name: str, data: np.ndarray, sr: int = SAMPLE_RATE) -> Path:
     """data: mono (n,) or stereo (2, n)."""
     RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     path = RECORDINGS_DIR / name
-    sf.write(str(path), data.T if data.ndim == 2 else data, sr, subtype="FLOAT")
+    tmp = path.with_name(f".{name}.tmp")               # a file that is there is a whole file
+    sf.write(str(tmp), data.T if data.ndim == 2 else data, sr, subtype="FLOAT", format="WAV")
+    tmp.replace(path)
     return path
 
 

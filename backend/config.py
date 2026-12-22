@@ -6,6 +6,8 @@ import os
 import threading
 from pathlib import Path
 
+from backend.files import pick_data_dir, write_atomic
+
 try:
     from dotenv import load_dotenv
 except ImportError:  # pragma: no cover - dotenv is optional
@@ -27,8 +29,9 @@ BEATS_PER_BAR = 4
 # ----------------------------------------------------------------------------- paths
 ASSETS_DIR = ROOT_DIR / "assets"
 SOUNDFONT_DIR = ASSETS_DIR / "soundfonts"
-# HELIUM_DATA_DIR moves sessions, recordings, exports and settings (tests use a throw-away folder)
-DATA_DIR = Path(os.getenv("HELIUM_DATA_DIR") or ROOT_DIR / "data")
+# Sessions, recordings, exports and settings: HELIUM_DATA_DIR (tests use a throw-away folder), else
+# ./data when it already holds work, else the per-user folder, which outlives a new download
+DATA_DIR = pick_data_dir(ROOT_DIR)
 SESSIONS_DIR = DATA_DIR / "sessions"
 EXPORTS_DIR = DATA_DIR / "exports"
 RECORDINGS_DIR = DATA_DIR / "recordings"
@@ -165,8 +168,7 @@ class Settings:
         with self._lock:
             self._data[key] = value
             try:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                self._path.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+                write_atomic(self._path, json.dumps(self._data, indent=2))
             except OSError:
                 pass
 

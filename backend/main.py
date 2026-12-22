@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend import config
-from backend.studio import VERSION, Studio
+from backend.studio import TEXT, VERSION, Studio
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname).1s %(name)s: %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("helium.server")
@@ -42,7 +42,7 @@ def _broadcast(msg: dict) -> None:
     """Thread-safe fan-out to every connected client."""
     if _loop is None or not clients:
         return
-    text = json.dumps(msg, separators=(",", ":"))
+    text = msg.get(TEXT) or json.dumps(msg, separators=(",", ":"))
     for q in list(clients.values()):
         _loop.call_soon_threadsafe(_enqueue, q, text)
 
@@ -193,7 +193,10 @@ async def ws_endpoint(ws: WebSocket) -> None:
     q: asyncio.Queue = asyncio.Queue()
     clients[ws] = q
     await ws.send_text(json.dumps(studio.hello(), separators=(",", ":")))
-    await ws.send_text(json.dumps(studio.state_msg()))
+    await ws.send_text(studio.state_text())
+    if studio.store.notice:                      # the last loop could not be read after a crash
+        await ws.send_text(json.dumps({"type": "toast", "level": "warn", "message": studio.store.notice}))
+        studio.store.notice = None
 
     async def writer() -> None:
         while True:
@@ -277,7 +280,8 @@ else:
 
 
 def main() -> None:
-    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", ws_max_size=4 * 1024 * 1024)
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", ws_max_size=4 * 1024 * 1024,
+                ws_per_message_deflate=False)     # only this machine listens: packing costs more than it saves
 
 
 if __name__ == "__main__":

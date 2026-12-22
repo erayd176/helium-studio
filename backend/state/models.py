@@ -257,6 +257,7 @@ class Track(BaseModel):
     audio_clip_path: Optional[str] = None     # processed, loop-ready clip (audio_loop engine)
     raw_clip_path: Optional[str] = None       # untouched take (vocal chain / hum re-read source)
     clip_bpm: Optional[float] = None          # tempo the take was recorded at
+    transpose: int = 0                        # semitones a sung loop has moved along with the key
     vocal: Optional[VocalConfig] = None
     # where the part came from: "" (written by Helium / a generator), "hum", "beatbox", "sample"
     origin: str = ""
@@ -311,6 +312,7 @@ class SceneClip(BaseModel):
     length_bars: int = 4
     muted: bool = False
     gen: Optional[dict] = None
+    transpose: int = 0               # sung loops: see Track.transpose
 
 
 class Scene(BaseModel):
@@ -319,6 +321,8 @@ class Scene(BaseModel):
     name: str = ""
     clips: dict[str, SceneClip] = Field(default_factory=dict)
     progression: Optional[list[ChordSlot]] = None
+    key: Optional[str] = None        # None: saved before scenes knew their key, so it stays as it is
+    mode: Optional[str] = None
 
 
 SCENE_SLOTS = 8

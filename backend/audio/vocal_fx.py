@@ -434,8 +434,20 @@ def _voice_conversion_hook(stereo: np.ndarray, sr: int, cfg: VocalConfig) -> np.
         return stereo
 
 
-def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats: float, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """raw: mono loop exactly one loop long, already rotated onto the bar grid. -> (2, n) stereo."""
+def follows_harmony(cfg: VocalConfig) -> str:
+    """What a rendered voice depends on besides its own settings: "" (nothing), "key" or "chords"."""
+    preset = cfg.vocal_preset if cfg.vocal_preset in _LIB else match_preset(cfg.vocal_preset)
+    tuned = cfg.autotune_strength > 0.01 or preset in ("robot_vocoder", "talkbox") or any(
+        v in _HARMONY_STEPS for v in cfg.add_harmonies)
+    if preset == "robot_vocoder" or (tuned and cfg.tune_to == "chords"):
+        return "chords"
+    return "key" if tuned else ""
+
+
+def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats: float, sr: int = SAMPLE_RATE,
+                 transpose: int = 0) -> np.ndarray:
+    """raw: mono loop exactly one loop long, already rotated onto the bar grid. -> (2, n) stereo.
+    `transpose` moves the voice with the song: tuning and harmonies aim at the key it lands in."""
     x = np.asarray(raw, dtype=F32)
     n = x.shape[0]
     pk = float(np.max(np.abs(x))) if n else 0.0
@@ -454,12 +466,13 @@ def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats:
     if preset == "talkbox":
         autotune, speed = max(autotune, 1.0), min(speed, 0.08)
 
+    pitch = cfg.semitone_shift + transpose
     need_pitch = autotune > 0.01 or any(v in _HARMONY_STEPS for v in voices) or preset == "talkbox"
     corr = None
     harm: dict[str, np.ndarray] = {}
     midi = None
     if need_pitch:
-        midi = _pitch_frames(x, sr)
+        midi = _pitch_frames(x, sr) + transpose
         chords = None
         if cfg.tune_to == "chords":
             tl = ChordTimeline.from_song(song)
@@ -469,7 +482,7 @@ def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats:
         corr = _per_sample(corr_f, n, sr)
         harm = {v: _per_sample(c, n, sr) for v, c in harm_f.items()}
 
-    lead_curve = cfg.semitone_shift + (corr * autotune if corr is not None and autotune > 0.01 else 0.0)
+    lead_curve = pitch + (corr * autotune if corr is not None and autotune > 0.01 else 0.0)
     if preset in ("tape_wobble", "underwater"):               # slow wow plus a faster flutter
         t = np.arange(n) / sr
         depth = 0.35 if preset == "tape_wobble" else 0.2
@@ -501,9 +514,9 @@ def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats:
     for i, v in enumerate(voices):
         tune = corr * max(autotune, 0.85) if corr is not None else 0.0     # harmonies are always tuned
         if v in _HARMONY_FIXED:
-            curve = cfg.semitone_shift + _HARMONY_FIXED[v] + tune
+            curve = pitch + _HARMONY_FIXED[v] + tune
         else:
-            curve = cfg.semitone_shift + harm[v] + tune
+            curve = pitch + harm[v] + tune
         hv = shift_formants(x, curve if not np.isscalar(curve) else float(curve), harmony_formant, sr)
         level = 0.42 if v in _HARMONY_FIXED else 0.55
         mix = mix + _stereo(hv, pans[i % len(pans)], 12.0 + 7.0 * i, sr) * level

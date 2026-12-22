@@ -15,9 +15,10 @@ from typing import Any, Callable
 
 from backend.ai import grooves
 from backend.ai.music_theory import (ChordTimeline, midi_to_name, normalize_mode, note_to_midi, pitch_class,
-                                      snap_to_scale)
+                                      snap_to_scale, transpose_chord)
 from backend.audio import instruments as lib
 from backend.audio import vocal_fx
+from backend.audio.engine import Fade
 from backend.audio.instruments import default_fx, default_mix, patch_defaults
 from backend.audio.instruments import drum_synth as D
 from backend.state.models import (SCENE_SLOTS, ChordSlot, FXConfig, HumConfig, NoteEvent, Scene, SceneClip, SongState,
@@ -56,6 +57,10 @@ class ToolError(Exception):
     """A problem the model can fix by calling the tool differently."""
 
 
+_FADES = {"fade_in": "in", "fade_out": "out", "open_filter": "open", "close_filter": "close",
+          "filter_sweep": "sweep", "build_up": "build"}
+
+
 # ============================================================================== declarations
 def _fn(name: str, description: str, props: dict, required: list[str] | None = None) -> dict:
     return {"type": "function", "name": name, "description": description,
@@ -84,7 +89,8 @@ _PATTERN_DOC = (
 STUDIO_TOOLS: list[dict] = [
     _fn("set_session",
         "Set or update tempo, key, mode, swing, the chord progression and transport. Call it first when "
-        "starting a new idea. Changing key or progression automatically re-voices every generated track.",
+        "starting a new idea. Changing key or progression automatically re-voices every generated track. To move "
+        "the whole song to another key pass only the key: chords, written lines and sung loops move along.",
         {"bpm": _NUM("Tempo 40-220."),
          "key": _STR("Tonic, e.g. D, F#, Bb."),
          "mode": _STR("major | minor | dorian | mixolydian | phrygian | lydian | harmonic_minor | blues ..."),
@@ -159,7 +165,8 @@ STUDIO_TOOLS: list[dict] = [
          "sidechain_duck": _NUM("0-1 quarter-note pump (disco/house).")},
         ["track_id"]),
     _fn("mix_and_arrange",
-        "Mixer and arrangement moves, applied instantly.",
+        "Mixer and arrangement moves. Mutes, solos and drops land on the next bar line, levels at once. For "
+        "anything gradual ('fade in', 'build up', 'open the filter over 4 bars') use the fade tool instead.",
         {"action": {"type": "string",
                     "enum": ["mute", "unmute", "solo", "unsolo", "remove", "duplicate", "set_gain", "set_pan",
                              "drop_to_bass_and_drums", "bring_all_in", "clear_all"],
@@ -246,11 +253,30 @@ STUDIO_TOOLS: list[dict] = [
     _fn("scene",
         "Scenes are snapshots of the arrangement: which tracks play and what each one plays (verse, chorus, "
         "breakdown ...). save stores the current state in a slot, launch switches the whole band to it on the "
-        "next bar. Sounds, effects and levels are shared by all scenes.",
+        "next bar, together with its key and chords. Sounds, effects and levels are shared by all scenes.",
         {"action": {"type": "string", "enum": ["save", "launch", "clear", "rename"], "description": "What to do."},
          "slot": _INT(f"Scene slot 1-{SCENE_SLOTS}. For save you may omit it to use the first free slot."),
-         "name": _STR("Name for save / rename, e.g. verse, chorus, drop; or the scene to launch by name.")},
+         "name": _STR("Name for save / rename, e.g. verse, chorus, drop; or the scene to launch by name."),
+         "every_bars": _INT("Launch only: wait for the next multiple of this many bars (1, 2, 4, 8). Omit for the "
+                            "producer's own setting.")},
         ["action"]),
+    _fn("fade",
+        "Moves that take several bars and start on the next bar line: fades, filter moves and build-ups.",
+        {"action": {"type": "string", "enum": list(_FADES),
+                    "description": "fade_in: up from silence (unmutes). fade_out: down to silence, then muted; for the "
+                                   "whole mix it ends the song and stops. open_filter / close_filter: the low-pass opens or "
+                                   "shuts. filter_sweep: down and back up. build_up: the lows drain out and slam back on the "
+                                   "bar after the last one (before a drop)."},
+         "track_ids": {"type": "array", "items": {"type": "string"}, "description": "Tracks. Omit for the whole mix."},
+         "bars": _INT("How many bars it takes (default 4).")},
+        ["action"]),
+    _fn("set_loop_length",
+        "Make the whole loop N bars long, every part and the chords ('make it 8 bars', 'a 12-bar loop'): shorter "
+        "parts repeat, longer ones are cut. For one track only use transform_notes set_length.",
+        {"bars": _INT("1-32.")}, ["bars"]),
+    _fn("record_performance",
+        "Record everything the audience hears, live, to a WAV file (not a take: no microphone).",
+        {"action": {"type": "string", "enum": ["start", "stop"], "description": "start or stop."}}, ["action"]),
     _fn("undo_last_change", "Undo the previous change (or several).",
         {"steps": _INT("How many changes to undo (default 1).")}),
     _fn("redo_change", "Redo the change that was just undone.", {}),
@@ -577,12 +603,15 @@ class Ctx:
     studio: Any
     dirty: bool = False
     post: list[Callable[[], None]] = field(default_factory=list)
+    on_bar: bool = False                  # mutes, levels and effects of this batch land on the bar line too
+    fades: list[Fade] = field(default_factory=list)    # moves over several bars, from that bar line on
 
 
 def t_set_session(ctx: Ctx, a: dict) -> str:
     song = ctx.song
     said = []
     harmony = False
+    new_chords = bool(a.get("progression"))
     old_root = pitch_class(song.key)
     bpm = _f(a, "bpm", 40, 220)
     if bpm is not None and abs(bpm - song.bpm) > 1e-6:
@@ -629,7 +658,7 @@ def t_set_session(ctx: Ctx, a: dict) -> str:
                     slots.append(ChordSlot(chord=str(chord).strip(), bars=1.0))
         if slots and [s.model_dump() for s in slots] != [s.model_dump() for s in song.progression]:
             song.progression = slots
-            harmony = True
+            harmony = new_chords = True
             said.append("chords " + " ".join(f"{s.chord}" for s in slots))
     playing = _b(a, "playing")
     if playing is not None and playing != song.playing:
@@ -637,14 +666,24 @@ def t_set_session(ctx: Ctx, a: dict) -> str:
         said.append("playing" if playing else "stopped")
     if harmony:
         regen, moved = [], []
-        shift = (pitch_class(song.key) - old_root + 6) % 12 - 6
+        # only the key was given: the whole song moves, chords, written lines and sung loops alike
+        shift = 0 if new_chords else (pitch_class(song.key) - old_root + 6) % 12 - 6
+        if shift and song.progression:
+            song.progression = [ChordSlot(chord=transpose_chord(c.chord, shift, song.key, song.mode), bars=c.bars)
+                                for c in song.progression]
+            said.append("chords " + " ".join(c.chord for c in song.progression))
         for t in song.tracks.values():
+            if t.patch.engine == "audio_loop":
+                if shift and t.raw_clip_path:
+                    t.transpose = (t.transpose + shift + 6) % 12 - 6
+                    moved.append(t.id)
+                continue
             if t.role in ("drums", "percussion", "vocal"):
                 continue
             if t.gen:
                 regenerate(song, t)
                 regen.append(t.id)
-            elif shift and t.notes and "progression" not in a:
+            elif shift and t.notes:
                 t.notes = [NoteEvent(beat=n.beat, duration=n.duration, pitch=n.pitch + shift, velocity=n.velocity)
                            for n in t.notes]
                 moved.append(t.id)
@@ -889,6 +928,9 @@ def t_fx(ctx: Ctx, a: dict) -> str:
         f"{k}={getattr(shown, k) if isinstance(getattr(shown, k), str) else format(getattr(shown, k), 'g')}" for k in updates)
 
 
+_ON_BAR = ("mute", "unmute", "solo", "unsolo", "drop_to_bass_and_drums", "bring_all_in")
+
+
 def t_mix(ctx: Ctx, a: dict) -> str:
     song = ctx.song
     action = (_s(a, "action") or "").lower()
@@ -972,12 +1014,25 @@ def t_mix(ctx: Ctx, a: dict) -> str:
     else:
         raise ToolError(f"unknown action '{action}'")
     ctx.dirty = True
+    ctx.on_bar = ctx.on_bar or action in _ON_BAR
     if for_bars and action in ("mute", "solo", "drop_to_bass_and_drums", "unmute"):
-        restore = {tid: st for tid, st in before.items() if tid in song.tracks}
+        changed = {t.id: (before[t.id], (t.muted, t.solo)) for t in song.tracks.values()
+                   if t.id in before and before[t.id] != (t.muted, t.solo)}
         studio = ctx.studio
-        ctx.post.append(lambda: studio.restore_mix_after(for_bars, restore))
+        ctx.post.append(lambda: studio.restore_mix_after(for_bars, changed))
         msg += f" for {for_bars} bars, then it comes back"
     return msg
+
+
+def resized(notes: list[NoteEvent], old_bars: int, bars: int) -> list[NoteEvent]:
+    """A loop at another length: repeated to fill more bars, cut to fit fewer."""
+    total = old_bars * 4.0
+    if bars > old_bars:
+        notes = [n.model_copy(update={"beat": round(n.beat + k * total, 4)}) if k else n
+                 for k in range(math.ceil(bars / old_bars)) for n in notes]
+    end = bars * 4.0
+    return [n if n.beat + n.duration <= end else n.model_copy(update={"duration": max(0.02, end - n.beat)})
+            for n in notes if n.beat < end]
 
 
 def t_transform(ctx: Ctx, a: dict) -> str:
@@ -996,11 +1051,8 @@ def t_transform(ctx: Ctx, a: dict) -> str:
 
     if op == "set_length":
         bars = int(max(1, min(32, round(amt or track.length_bars))))
-        if bars > track.length_bars and notes:           # tile the existing loop to fill the new length
-            reps = math.ceil(bars / track.length_bars)
-            notes = [mk(n, beat=n.beat + k * total) for k in range(reps) for n in notes]
+        notes = resized(notes, track.length_bars, bars)
         track.length_bars = bars
-        notes = [n for n in notes if n.beat < bars * 4]
         if track.gen:
             track.gen["auto_bars"] = False
         msg = f"length {bars} bars"
@@ -1346,12 +1398,14 @@ def t_scene(ctx: Ctx, a: dict) -> str:
             raise ToolError("nothing to save yet")
         key = str(slot)
         any_solo = any(t.solo for t in song.tracks.values())
-        clips = {t.id: SceneClip(notes=[n.model_copy() for n in t.notes], length_bars=t.length_bars,
-                                 muted=t.muted or (any_solo and not t.solo), gen=dict(t.gen) if t.gen else None)
+        clips = {t.id: SceneClip.model_construct(notes=t.notes, length_bars=t.length_bars, transpose=t.transpose,
+                                                 muted=t.muted or (any_solo and not t.solo),
+                                                 gen=dict(t.gen) if t.gen else None)
                  for t in song.tracks.values()}
         old = song.scenes.get(key)
-        song.scenes[key] = Scene(name=(name or (old.name if old else f"Scene {slot}"))[:32], clips=clips,
-                                 progression=[ChordSlot(**c.model_dump()) for c in song.progression] or None)
+        song.scenes[key] = Scene.model_construct(
+            name=(name or (old.name if old else f"Scene {slot}"))[:32], clips=clips, key=song.key, mode=song.mode,
+            progression=[c.model_copy() for c in song.progression] or None)
         song.scene = key
         ctx.dirty = True
         playing = sum(1 for c in clips.values() if not c.muted)
@@ -1361,6 +1415,19 @@ def t_scene(ctx: Ctx, a: dict) -> str:
     key = str(slot)
     sc = song.scenes[key]
     if action == "launch":
+        every = _i(a, "every_bars", 1, 16)
+        wait = 0 if a.get("_due") else ctx.studio.bars_to_launch(every)
+        studio = ctx.studio
+        if studio.waiting_scene() == slot and not a.get("_due"):       # pressed again: call it off
+            ctx.post.append(studio.cancel_launch)
+            return f"scene {slot} '{sc.name}' is called off"
+        if wait > 1:                                     # not the next bar line but the 4th or 8th
+            ctx.post.append(lambda: studio.queue_launch(slot, every))
+            return f"scene {slot} '{sc.name}' comes in {wait} bars from now"
+        ctx.post.append(ctx.studio.scene_launched)
+        ctx.on_bar = True
+        if sc.key:
+            song.key, song.mode = sc.key, sc.mode or song.mode
         for t in song.tracks.values():
             c = sc.clips.get(t.id)
             t.solo = False
@@ -1368,12 +1435,14 @@ def t_scene(ctx: Ctx, a: dict) -> str:
                 t.muted = True
                 continue
             t.muted = c.muted
-            if t.patch.engine != "audio_loop":
-                t.notes = [n.model_copy() for n in c.notes]
+            if t.patch.engine == "audio_loop":
+                t.transpose = c.transpose
+            else:
+                t.notes = c.notes
                 t.length_bars = c.length_bars
                 t.gen = dict(c.gen) if c.gen else None
         if sc.progression:
-            song.progression = [ChordSlot(**c.model_dump()) for c in sc.progression]
+            song.progression = [c.model_copy() for c in sc.progression]
         song.scene = key
         ctx.dirty = True
         return f"scene {slot} '{sc.name}' comes in on the next bar"
@@ -1392,12 +1461,101 @@ def t_scene(ctx: Ctx, a: dict) -> str:
     raise ToolError(f"unknown scene action '{action}'")
 
 
+def t_fade(ctx: Ctx, a: dict) -> str:
+    """A move over several bars. It starts on the next bar line and the engine rides it."""
+    song = ctx.song
+    kind = _FADES.get(re.sub(r"[\s\-]+", "_", (_s(a, "action") or "").lower()))
+    if kind is None:
+        raise ToolError(f"unknown action. Use one of: {', '.join(_FADES)}")
+    if not song.tracks:
+        raise ToolError("nothing to fade yet")
+    bars = _i(a, "bars", 1, 32) or 4
+    ids = a.get("track_ids") or a.get("track_id") or []
+    if isinstance(ids, str):
+        ids = [x for x in re.split(r"[\s,]+", ids) if x]
+    whole = not ids or any(norm_id(i) in ("all", "everything", "master", "mix") for i in ids)
+    tracks = list(song.tracks.values()) if whole else [_find(song, i) for i in ids]
+    playing = song.playing
+    if not playing:
+        if kind in ("out", "close"):
+            raise ToolError("the loop is stopped, so there is nothing to fade out")
+        song.playing = True                              # "fade it in" from silence starts the loop
+    if kind == "in":
+        for t in ([] if whole else tracks):
+            t.muted = False
+            if any(o.solo for o in song.tracks.values()):
+                t.solo = True
+    if kind == "open":
+        for t in tracks:
+            if t.fx.lowpass_hz < 4000:                   # it was closed before: open it all the way
+                t.fx.lowpass_hz = 18000.0
+    level = kind in ("in", "out")
+    names = [t.id for t in tracks]
+    ctx.fades += [Fade("", kind, bars)] if whole and level else [Fade(i, kind, bars) for i in names]
+    if kind in ("out", "close"):
+        studio, gone = ctx.studio, [] if whole and level else names
+        ctx.post.append(lambda: studio.after_fade(bars, gone, kind))
+    ctx.dirty = True
+    what = {"in": "fades in", "out": "fades out", "open": "filter opens", "close": "filter closes",
+            "sweep": "filter sweeps down and back up", "build": "builds up: the lows drain out and slam back"}[kind]
+    who = "the whole mix" if whole else ", ".join(names)
+    end = "" if kind != "out" else " and then stops" if whole else " and is then muted"
+    return f"{who}: {what} over {bars} bar{'s' if bars != 1 else ''} from the next bar line{end}"
+
+
+def t_loop_length(ctx: Ctx, a: dict) -> str:
+    """Give every part the same length: shorter ones repeat, longer ones are cut."""
+    song = ctx.song
+    bars = _i(a, "bars", 1, 32)
+    if bars is None:
+        raise ToolError("bars is required (1-32)")
+    if not song.tracks:
+        raise ToolError("nothing to resize yet")
+    done, sung = [], []
+    for t in song.tracks.values():
+        if t.patch.engine == "audio_loop":
+            if bars % t.length_bars:
+                sung.append(f"{t.id} ({t.length_bars})")
+            continue
+        if t.length_bars != bars:
+            t.notes, t.length_bars = resized(t.notes, t.length_bars, bars), bars
+            done.append(t.id)
+        if t.gen:
+            t.gen["auto_bars"] = False                   # a chord change keeps this length
+    slots = song.progression
+    if slots and abs(bars / song.progression_bars() - round(bars / song.progression_bars())) > 1e-6:
+        left, i, out = float(bars), 0, []
+        while left > 1e-6:                               # go round the chords until the loop is full
+            c = slots[i % len(slots)]
+            out.append(ChordSlot(chord=c.chord, bars=min(c.bars, left) if left >= 0.25 else 0.25))
+            left -= c.bars
+            i += 1
+        song.progression = out
+        done.append("chords")
+    msg = f"the loop is {bars} bar{'s' if bars != 1 else ''} long"
+    if sung:
+        msg += f"; sung loops keep their length: {', '.join(sung)}"
+    if not done:
+        return msg + " (it already was)"
+    ctx.dirty = True
+    return msg
+
+
+def t_performance(ctx: Ctx, a: dict) -> str:
+    studio = ctx.studio
+    want = {"start": True, "stop": False}.get((_s(a, "action") or "").lower(), not studio.performing)
+    if want == studio.performing:
+        return "already recording the performance" if want else "no performance is being recorded"
+    ctx.post.append(lambda: studio.record_performance(want))
+    return "recording the performance from the next bar line" if want else "performance recorded: the WAV is in the export menu"
+
+
 def t_undo(ctx: Ctx, a: dict) -> str:
     steps = _i(a, "steps", 1, 20) or 1
     studio = ctx.studio
     if not studio.store.can_undo:
         raise ToolError("nothing to undo")
-    ctx.post.append(lambda: [studio.store.undo() for _ in range(steps)])
+    ctx.post.append(lambda: studio.undo(steps, quiet=True))
     return f"undoing {steps} change{'s' if steps > 1 else ''}"
 
 
@@ -1405,7 +1563,7 @@ def t_redo(ctx: Ctx, a: dict) -> str:
     studio = ctx.studio
     if not studio.store.can_redo:
         raise ToolError("nothing to redo")
-    ctx.post.append(lambda: studio.store.redo())
+    ctx.post.append(lambda: studio.redo(quiet=True))
     return "redoing"
 
 
@@ -1439,6 +1597,9 @@ TOOL_IMPL: dict[str, Callable[[Ctx, dict], str]] = {
     "record_vocal_loop": t_record_vocal,
     "transform_vocal": t_transform_vocal,
     "scene": t_scene,
+    "fade": t_fade,
+    "set_loop_length": t_loop_length,
+    "record_performance": t_performance,
     "undo_last_change": t_undo,
     "redo_change": t_redo,
     "export_session": t_export,
@@ -1470,7 +1631,9 @@ def execute(studio, calls: list[tuple[str, dict]], label: str = "", coalesce: st
         if ctx.dirty:
             if any(n == "scene" for n, _ in calls) and source == "ui":
                 source = "scene"
-            studio.store.commit(song, label=label or (calls[0][0] if calls else "edit"), coalesce=coalesce, source=source)
+            studio.fit_voices(song, ctx.post)
+            studio.commit(song, on_bar=ctx.on_bar, fades=ctx.fades, label=label or (calls[0][0] if calls else "edit"),
+                          coalesce=coalesce, source=source)
     for fn in ctx.post:
         try:
             fn()

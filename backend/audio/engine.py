@@ -9,7 +9,8 @@ Threading model (the part that keeps Python audio glitch-free):
   * Other threads never touch audio objects directly. Immediate edits (mute, gain, FX)
     are closures on `_commands`, run at the next block start. Structural edits (notes,
     instruments, tempo, track add/remove) are built off-thread into a `Plan` and swapped
-    in sample-accurately when the sequencer crosses the next bar line.
+    in sample-accurately when the sequencer crosses the next bar line. A plan also carries the
+    mix (gain, pan, mute, solo), so mutes that belong to a scene land together with its notes.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ import numpy as np
 
 from backend.audio import devices
 from backend.audio.dsp import F32, pan_gains
-from backend.audio.fx_rack import MasterBus, TrackFX, click_sound
+from backend.audio.fx_rack import FADE_CLOSED_HZ, MasterBus, TrackFX, click_sound
 from backend.audio.instruments import NOTE_OFF, NOTE_ON, Instrument, build_instrument, structural_sig
 from backend.audio.instruments.midi_out import MidiSender
 from backend.audio.sequencer import Clip, NoteScheduler, Transport, clip_signature, compile_clip
@@ -36,6 +37,24 @@ from backend.state.models import FXConfig, SongState, Track
 log = logging.getLogger("helium.engine")
 
 N_BANDS = 16
+CUT_IN, CUT_OUT = 48, 256      # samples a track takes to come in / go out when that happens on a bar line
+FADE_KINDS = ("in", "out", "open", "close", "sweep", "build")
+HELD_FADES = ("out", "close")  # these keep their end value until the studio made it permanent
+
+
+@dataclass
+class Fade:
+    """A move over several bars that starts on the next bar line.
+
+    in / out: the level. open / close / sweep: the low-pass. build: the high-pass climbs and snaps
+    back on the bar it ends on. `track_id` "" is the whole mix (in / out only)."""
+    track_id: str
+    kind: str
+    bars: int
+    b0: float = -1.0           # beat it started on (< 0: waiting for the bar line)
+
+    def progress(self, beat: float) -> float:
+        return 0.0 if self.b0 < 0 else min(1.0, max(0.0, (beat - self.b0) / (self.bars * BEATS_PER_BAR)))
 
 
 class TrackRuntime:
@@ -62,6 +81,10 @@ class TrackRuntime:
         self.fade_left = -1                      # >=0 while a removed track rings out
         self.preview: collections.deque = collections.deque()   # (timeline sample, kind, pitch, vel)
         self.audition = 0             # frames for which an audition is heard even if the track is muted
+        self.live: collections.deque = collections.deque()      # (kind, pitch, vel) from a keyboard
+        self.fade = 1.0                          # level factor of a running fade in / out
+        self.late = False                        # a mute, solo or level waits for the bar line
+        self.late_fx = False                     # effects do
 
     def preview_events(self, t0: int, m: int) -> list:
         """Audition notes that fall into the next m frames (only used while stopped)."""
@@ -78,7 +101,7 @@ class TrackRuntime:
     def target_gains(self, any_solo: bool) -> tuple[float, float]:
         if ((self.muted or (any_solo and not self.solo)) and self.audition <= 0) or self.fade_left == 0:
             return 0.0, 0.0
-        a = self.gain ** 1.6
+        a = self.gain ** 1.6 * self.fade
         l, r = pan_gains(self.pan)
         return a * l, a * r
 
@@ -150,8 +173,24 @@ class _Reg:
     inst_sig: tuple | None = None
     params_sig: tuple | None = None
     clip: Clip | None = None
-    clip_sig: tuple | None = None
+    clips: dict = field(default_factory=dict)      # (id(notes), length, swing) -> (notes, compiled clip)
     fx_sig: str | None = None
+    mix: tuple | None = None                       # (gain, pan, muted, solo) as last asked for
+    midi_ch: int | None = None
+
+    def compiled(self, notes: list, length_bars: int, swing: float) -> Clip:
+        """The compiled clip of a note list. Lists are never edited in place, so the same list is
+        the same clip: going back to a scene, or moving a fader, reads no notes at all."""
+        key = (id(notes), length_bars, round(swing, 4))
+        hit = self.clips.pop(key, None)
+        if hit is None:
+            now = self.clip
+            same = now is not None and now.sig == clip_signature(notes, length_bars, swing)
+            hit = (notes, now if same else compile_clip(notes, length_bars, swing))
+            for old in list(self.clips)[:-11]:
+                del self.clips[old]
+        self.clips[key] = hit
+        return hit[1]
 
 
 @dataclass
@@ -161,13 +200,15 @@ class _PlanEntry:
     clip: Clip
     role: str
     fx: FXConfig | None       # applied at the bar line together with a structural change
-    midi: MidiSender | None
+    mix: tuple                # (gain, pan, muted, solo)
 
 
 @dataclass
 class Plan:
     bpm: float
     entries: list[_PlanEntry]
+    real: bool = True         # something will be heard to change when it lands
+    fades: list[Fade] = field(default_factory=list)
 
 
 @dataclass
@@ -223,6 +264,13 @@ class AudioEngine:
         self._play_from = 0.0                                 # beat the next play starts on
         self._click_hi = click_sound(True, self.sr)
         self._click_lo = click_sound(False, self.sr)
+
+        self.metronome = False
+        self.tap = None                                       # fn(block, bar line frame or None, playing): what the room hears
+        self._fades: list[Fade] = []                          # render thread only
+        self._master_fade = 1.0
+        self._fades_until = -1                                # timeline sample at which fades let go after a stop
+        self._swap_at: int | None = None                      # frame of the bar line inside this block
 
         self._q: queue.Queue = queue.Queue(maxsize=QUEUE_BLOCKS)
         self._thread: threading.Thread | None = None
@@ -386,6 +434,88 @@ class AudioEngine:
         g = max(0.0, min(1.5, float(gain)))
         self.command(lambda: setattr(self.master, "gain_target", g))
 
+    def set_queue_blocks(self, blocks: int) -> None:
+        """How many finished blocks wait for the sound card: fewer is a shorter delay between a key
+        and its note, more is safer on a busy computer."""
+        with self._q.mutex:
+            self._q.maxsize = max(1, int(blocks))
+            self._q.not_full.notify_all()
+
+    def live_note(self, track_id: str, on: bool, pitch: int, vel: int = 100) -> bool:
+        """A note played by hand on a track's sound, heard as soon as possible."""
+        reg = self._reg.get(track_id)
+        if reg is None:
+            return False
+        rt = reg.rt
+        self.command(lambda: rt.live.append((NOTE_ON if on else NOTE_OFF, int(pitch), int(vel))))
+        return True
+
+    # ---- fades (they arrive with a plan, see sync)
+    def clear_fades(self, track_ids=None) -> None:
+        """End fades at once and go back to the plain mix (None = all of them)."""
+        ids = None if track_ids is None else set(track_ids)
+        with self._plan_lock:
+            if self._pending is not None:
+                self._pending.fades = [f for f in self._pending.fades if ids is not None and f.track_id not in ids]
+        self.command(lambda: self._drop_fades(lambda f: ids is None or f.track_id in ids))
+
+    def _drop_fades(self, which) -> None:
+        gone = [f for f in self._fades if which(f)]
+        self._fades = [f for f in self._fades if f not in gone]
+        ids = {f.track_id for f in gone}
+        for rt in self._active:
+            if rt.id in ids:
+                rt.fade = 1.0
+                rt.fx.auto_lp = rt.fx.auto_hp = None
+
+    def _add_fades(self, fades: list[Fade]) -> None:
+        """A new fade replaces one of the same sort (level or filter) on the same track."""
+        for f in fades:
+            level = f.kind in ("in", "out")
+            self._fades = [g for g in self._fades if g.track_id != f.track_id or (g.kind in ("in", "out")) != level]
+            self._fades.append(f)
+
+    def fades(self) -> list[dict]:
+        """Running and waiting fades, for the display."""
+        beat = self.transport.beat
+        plan = self._pending
+        return [{"track": f.track_id, "kind": f.kind, "bars": f.bars, "progress": round(f.progress(beat), 3)}
+                for f in list(self._fades) + (list(plan.fades) if plan is not None else [])]
+
+    def _run_fades(self, beat: float) -> float:
+        """Move every fade on to `beat` (the end of the block). Returns the level of the whole mix."""
+        by_id = {rt.id: rt for rt in self._active}
+        master = 1.0
+        keep = []
+        for f in self._fades:
+            if f.b0 < 0:                           # starts on the next bar line
+                keep.append(f)
+                continue
+            rt = by_id.get(f.track_id)
+            if rt is None and f.track_id:
+                continue                           # the track is gone
+            p = f.progress(beat)
+            done = p >= 1.0
+            if f.kind in ("in", "out"):
+                level = (1.0 if done else p * p) if f.kind == "in" else (1.0 - p) ** 2
+                if rt is None:
+                    master = level
+                else:
+                    rt.fade = level
+            elif rt is not None and f.kind == "build":
+                rt.fx.auto_hp = None if done else p
+            elif rt is not None:
+                pos = {"open": p, "close": 1.0 - p, "sweep": abs(2.0 * p - 1.0)}[f.kind]
+                rt.fx.auto_lp = None if done and f.kind != "close" else pos
+            if done and f.kind == "out" and rt is not None and rt.muted:
+                rt.fade = 1.0                      # the mute has taken over
+            elif done and f.kind == "close" and rt is not None and rt.fx.cur["lowpass_hz"] <= FADE_CLOSED_HZ * 1.01:
+                rt.fx.auto_lp = None               # so has the track's own filter
+            elif not done or f.kind in HELD_FADES:
+                keep.append(f)
+        self._fades = keep
+        return master
+
     def play_from_bar(self, bar: int) -> None:
         """The next play starts on this bar instead of bar 0 (used to start a take on the count-in bar)."""
         self.command(lambda: setattr(self, "_play_from", max(0.0, float(bar) * BEATS_PER_BAR)))
@@ -409,7 +539,8 @@ class AudioEngine:
 
     @property
     def pending(self) -> bool:
-        return self._pending is not None and self.transport.playing
+        plan = self._pending
+        return plan is not None and plan.real and self.transport.playing
 
     # ------------------------------------------------------------------ state sync (any thread)
     def _load_clip(self, tr: Track, bpm: float) -> np.ndarray | None:
@@ -446,12 +577,17 @@ class AudioEngine:
         self._clip_cache[key] = clip
         return clip
 
-    def sync(self, song: SongState, immediate: bool = False) -> None:
+    def sync(self, song: SongState, immediate: bool = False, mix_on_bar: bool = False,
+             fades: list[Fade] | None = None) -> None:
         """Reconcile the engine with a new SongState. Heavy lifting (instrument builds,
         clip loading) happens here on the caller's thread; the audio thread only swaps.
-        `immediate` swaps on the next block instead of the next bar (auditioning sounds)."""
+        `immediate` swaps on the next block instead of the next bar (auditioning sounds).
+        `mix_on_bar` holds mutes, solos and levels back to the bar line too (scenes, drops);
+        otherwise they are heard at once (faders, the M and S buttons). `fades` start on that bar."""
         with self._sync_lock:
             entries: list[_PlanEntry] = []
+            commands: list = []                       # run only once the new plan is in place
+            real = abs(song.bpm - self.transport.bpm) > 1e-6
             channel = 0
             for tid, tr in song.tracks.items():
                 channel += 1
@@ -477,30 +613,46 @@ class AudioEngine:
                               tuple(sorted(p.params.items())) if p.params else ())
                 if params_sig != reg.params_sig:
                     if reg.params_sig is not None:
-                        self.command(lambda inst=reg.inst, patch=p.model_copy(): inst.set_params(patch))
+                        commands.append(lambda inst=reg.inst, patch=p.model_copy(): inst.set_params(patch))
                     reg.params_sig = params_sig
-                csig = clip_signature(tr.notes, tr.length_bars, song.swing)
-                if csig != reg.clip_sig or reg.clip is None:
-                    reg.clip = compile_clip(tr.notes, tr.length_bars, song.swing)
-                    reg.clip_sig = csig
+                reg.clip = reg.compiled(tr.notes, tr.length_bars, song.swing)
 
                 structural = rt.instrument is not reg.inst or rt.clip is not reg.clip
                 fx_sig = tr.fx.model_dump_json() + f"|{song.bpm}"
                 fx_for_plan = None
-                if structural:
+                if structural or rt.late_fx or (mix_on_bar and fx_sig != reg.fx_sig):
+                    rt.late_fx = True
                     fx_for_plan = tr.fx.model_copy()          # lands with the swap, on the bar
                     reg.fx_sig = fx_sig
                 elif fx_sig != reg.fx_sig:
                     reg.fx_sig = fx_sig
-                    self.command(lambda rt=rt, fx=tr.fx.model_copy(), bpm=song.bpm: rt.fx.configure(fx, bpm))
-                midi = MidiSender(midi_ch) if (tr.midi_out and p.engine != "midi_out") else None
-                self.command(lambda rt=rt, g=tr.gain, pn=tr.pan, m=tr.muted, s=tr.solo, midi=midi:
-                             _apply_mix(rt, g, pn, m, s, midi))
-                entries.append(_PlanEntry(rt, reg.inst, reg.clip, tr.role, fx_for_plan, midi))
+                    commands.append(lambda rt=rt, fx=tr.fx.model_copy(), bpm=song.bpm: rt.fx.configure(fx, bpm))
+                send_ch = midi_ch if (tr.midi_out and p.engine != "midi_out") else None
+                if send_ch != reg.midi_ch:
+                    reg.midi_ch = send_ch
+                    commands.append(lambda rt=rt, midi=MidiSender(send_ch) if send_ch else None: _set_midi(rt, midi))
+                mix = (tr.gain, tr.pan, tr.muted, tr.solo)
+                if reg.mix is None:
+                    rt.set_mix(*mix)                          # brand new: nobody hears it yet
+                elif mix != reg.mix:
+                    if mix_on_bar:
+                        rt.late = True
+                    else:                                     # only what changed now: the rest may still wait
+                        now = {k: v for k, v, was in zip(_MIX, mix, reg.mix) if v != was}
+                        commands.append(lambda rt=rt, now=now: rt.__dict__.update(now))
+                reg.mix = mix
+                real = real or structural or rt.late or rt.late_fx
+                entries.append(_PlanEntry(rt, reg.inst, reg.clip, tr.role, fx_for_plan, mix))
             for tid in [t for t in self._reg if t not in song.tracks]:
                 del self._reg[tid]
+                real = True
             with self._plan_lock:
-                self._pending = Plan(song.bpm, entries)
+                was = self._pending
+                # tracks removed by an edit that has not landed yet are gone from _reg already
+                gone = was is not None and was.real and {id(rt) for rt in self._active} - {id(e.rt) for e in entries}
+                waiting = (was.fades if was is not None else []) + list(fades or [])
+                self._pending = Plan(song.bpm, entries, bool(real or gone or waiting), waiting)
+            self._commands.extend(commands)
             if immediate:
                 self.command(self._apply_plan)
             if song.playing != self._want_playing:
@@ -544,6 +696,9 @@ class AudioEngine:
                 rt.preview.clear()
                 if rt.instrument is not None:
                     rt.instrument.all_notes_off()
+        if self._fades_until >= 0:                 # fades of the last run that were still letting go
+            self._fades_until = -1
+            self._drop_fades(lambda f: f.b0 >= 0)
         self._apply_plan()
         tr.beat = self._play_from
         self._play_from = 0.0
@@ -557,6 +712,8 @@ class AudioEngine:
         self._play_from = 0.0
         for rt in self._active:
             rt.notes_off(hard=True)
+        if self._fades:                            # let the tails ring out at the level they had
+            self._fades_until = self.timeline + int(2.5 * self.sr)
         job = self.rec
         if job is not None and job.phase in ("armed", "count_in", "recording"):
             job.phase = "cancelled"
@@ -583,6 +740,8 @@ class AudioEngine:
                 rt.sched.chase = True
             if e.fx is not None:
                 rt.fx.configure(e.fx, plan.bpm)
+            rt.set_mix(*e.mix)
+            rt.late = rt.late_fx = False
             rt.role = e.role
             rt.fade_left = -1
             seen.add(id(rt))
@@ -594,11 +753,15 @@ class AudioEngine:
                 self._dying_tracks.append(rt)
         self._active = new_active
         self.transport.bpm = plan.bpm
+        self._add_fades(plan.fades)
 
     def _on_bar(self, bar: int, t_sample: int) -> None:
         """Called exactly on each bar line (and at play start) with its timeline sample."""
         if self._pending is not None:
             self._apply_plan()
+        for f in self._fades:
+            if f.b0 < 0:
+                f.b0 = bar * float(BEATS_PER_BAR)
         job = self.rec
         if job is None:
             return
@@ -624,26 +787,33 @@ class AudioEngine:
         bps = self.transport.bps
         trig = self.triggers
         for rt in self._active:
+            by_hand = []
+            while rt.live:
+                by_hand.append((0, *rt.live.popleft()))
             if playing:
                 clip = rt.clip
                 ev = rt.sched.events(clip, b0, b1, spb, m)
+                if by_hand:
+                    ev = by_hand + ev
                 loop = clip.loop_beats if clip is not None else 16.0
                 rt.render(start, m, ev, (b0 % loop) * spb, True, trig, b0, bps)
             else:
-                ev = rt.preview_events(self.timeline + start, m) if rt.preview else ()
+                ev = by_hand + (rt.preview_events(self.timeline + start, m) if rt.preview else [])
                 if rt.audition > 0:
                     rt.audition -= m
                 rt.render(start, m, ev, 0.0, False, trig, 0.0, bps)
         for rt in self._dying_tracks:
             rt.render(start, m, (), 0.0, False, trig)
         job = self.rec
-        if playing and job is not None and (job.phase == "count_in" or (job.phase == "recording" and job.click_during)):
+        phase = job.phase if job is not None else ""
+        count = phase == "count_in" or (phase == "recording" and job.click_during)
+        if playing and (count or self.metronome):
             k = math.ceil(b0 - 1e-9)
             while k < b1:
                 off = start + int((k - b0) * spb)
                 accent = k % BEATS_PER_BAR == 0
                 snd = self._click_hi if accent else self._click_lo
-                self._clicks.append([snd, 0, min(self.n - 1, max(0, off)), 1.0 if job.phase == "count_in" else 0.45])
+                self._clicks.append([snd, 0, min(self.n - 1, max(0, off)), 1.0 if phase == "count_in" else 0.45])
                 k += 1
 
     def _render_block(self) -> np.ndarray:
@@ -662,6 +832,10 @@ class AudioEngine:
 
         tr = self.transport
         beat0 = tr.beat
+        self._swap_at = None
+        if self._fades_until >= 0 and self.timeline >= self._fades_until:
+            self._fades_until = -1
+            self._drop_fades(lambda f: f.b0 >= 0)
         if not tr.playing:
             if self._pending is not None:
                 self._apply_plan()
@@ -675,6 +849,7 @@ class AudioEngine:
                 if f > 0:
                     self._render_tracks(0, f, b0, nb, True)
                 tr.beat = nb
+                self._swap_at = f
                 self._on_bar(int(round(nb / BEATS_PER_BAR)), self.timeline + f)
                 b1 = nb + (n - f) * tr.bps
                 if n - f > 0:
@@ -686,13 +861,17 @@ class AudioEngine:
 
         playing = tr.playing
         bps = tr.bps
+        if self._fades:                            # after a stop they hold still while the tails ring out
+            level = self._run_fades(tr.beat) if playing else self._master_fade
+        else:
+            level = 1.0
         mix = np.zeros((2, n), dtype=F32)
         any_solo = any(rt.solo for rt in self._active)
         stems = self.stems
         for rt in self._active:
             x = rt.fx.process(rt.buf, beat0, bps, playing)
             gl, gr = rt.target_gains(any_solo)
-            x = self._fader(rt, x, gl, gr, n)
+            x = self._fader(rt, x, gl, gr, n, self._swap_at)
             if x is None:
                 rt.level *= 0.85
             else:
@@ -723,7 +902,17 @@ class AudioEngine:
                         _close_later(d[0])
             self._dying_tracks = keep
 
-        out = self.master.process(mix)
+        out = self.master.bus(mix)
+        if level != 1.0 or self._master_fade != 1.0:
+            out = out * np.linspace(self._master_fade, level, n, dtype=F32)
+            self._master_fade = level
+        if self.tap is not None:                   # before the talk-over duck and the clicks
+            try:
+                self.tap(out, self._swap_at, playing)
+            except Exception:  # pragma: no cover
+                log.exception("performance tap failed")
+                self.tap = None
+        out = self.master.talk(out)
 
         if self._clicks:
             keep = []
@@ -756,8 +945,10 @@ class AudioEngine:
         return np.ascontiguousarray(out.T)
 
     @staticmethod
-    def _fader(rt: TrackRuntime, x: np.ndarray, gl: float, gr: float, n: int):
-        """Apply the track fader/pan with a one-block (~11 ms) ramp. None if silent."""
+    def _fader(rt: TrackRuntime, x: np.ndarray, gl: float, gr: float, n: int, at: int | None = None):
+        """Apply the track fader/pan with a one-block (~11 ms) ramp. None if silent. With a bar line
+        in the block (`at`) the change starts there, and a track that comes in is up within a
+        millisecond: its first kick keeps its attack."""
         if gl == rt.gl and gr == rt.gr:
             if gl == 0.0 and gr == 0.0:
                 return None
@@ -766,8 +957,17 @@ class AudioEngine:
             np.multiply(x[1], F32(gr), out=y[1])
             return y
         y = np.empty_like(x)
-        np.multiply(x[0], np.linspace(rt.gl, gl, n, dtype=F32), out=y[0])
-        np.multiply(x[1], np.linspace(rt.gr, gr, n, dtype=F32), out=y[1])
+        if at is not None and at < n:
+            comes_in = rt.gl == 0.0 and rt.gr == 0.0
+            k = min(n - at, CUT_IN if comes_in else CUT_OUT if gl == 0.0 and gr == 0.0 else n)
+            up = np.ones(n, dtype=F32)
+            up[:at] = 0.0
+            up[at:at + k] = np.linspace(0.0, 1.0, k + 1, dtype=F32)[1:]
+            np.multiply(x[0], F32(rt.gl) + F32(gl - rt.gl) * up, out=y[0])
+            np.multiply(x[1], F32(rt.gr) + F32(gr - rt.gr) * up, out=y[1])
+        else:
+            np.multiply(x[0], np.linspace(rt.gl, gl, n, dtype=F32), out=y[0])
+            np.multiply(x[1], np.linspace(rt.gr, gr, n, dtype=F32), out=y[1])
         rt.gl, rt.gr = gl, gr
         return y
 
@@ -792,12 +992,13 @@ class AudioEngine:
         return np.concatenate(out, axis=0).T if out else np.zeros((2, 0), dtype=F32)
 
 
-def _apply_mix(rt: TrackRuntime, gain, pan, muted, solo, midi) -> None:
-    rt.set_mix(gain, pan, muted, solo)
-    if (midi is None) != (rt.midi is None) or (midi is not None and rt.midi is not None and midi.channel != rt.midi.channel):
-        if rt.midi is not None:
-            rt.midi.all_notes_off()
-        rt.midi = midi
+_MIX = ("gain", "pan", "muted", "solo")
+
+
+def _set_midi(rt: TrackRuntime, midi: MidiSender | None) -> None:
+    if rt.midi is not None:
+        rt.midi.all_notes_off()
+    rt.midi = midi
 
 
 def _resample(clip: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:

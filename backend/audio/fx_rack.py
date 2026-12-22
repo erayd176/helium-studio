@@ -21,6 +21,8 @@ _SMOOTH = ("lowpass_hz", "highpass_hz", "phaser_mix", "phaser_rate_hz", "rotary_
            "eq_low_db", "eq_high_db", "bitcrush", "tremolo_depth", "autopan_depth", "filter_lfo_depth",
            "stereo_width", "delay_feedback")
 _LOG = {"lowpass_hz", "highpass_hz"}       # glide these in octaves, not Hz
+FADE_CLOSED_HZ = 220.0                      # low-pass of a closed filter in a fade
+BUILD_TOP_HZ = 900.0                        # high-pass at the top of a build-up
 
 
 class TrackFX:
@@ -54,6 +56,10 @@ class TrackFX:
         self._pre: pb.Pedalboard | None = None
         self._post: pb.Pedalboard | None = None
         self._first = True
+        # a running fade over bars (engine.Fade): where the filter stands between closed (0) and its
+        # setting (1), and how far a build-up has lifted the lows out (0..1). None = no fade.
+        self.auto_lp: float | None = None
+        self.auto_hp: float | None = None
 
     # called on the render thread (via the engine's command queue)
     def configure(self, fx: FXConfig, bpm: float) -> None:
@@ -70,6 +76,8 @@ class TrackFX:
         if self._first:                      # a brand-new track starts at its settings, no glide
             self.cur = dict(self.tgt)
             self._first = False
+        elif self.auto_lp is not None and self.auto_lp < 0.02:
+            self.cur["lowpass_hz"] = self.tgt["lowpass_hz"]      # a fade holds the filter shut: nobody hears this
 
     def _glide(self) -> None:
         cur, tgt = self.cur, self.tgt
@@ -89,9 +97,14 @@ class TrackFX:
 
     def _apply(self) -> None:
         c = self.cur
+        low, high = c["lowpass_hz"], c["highpass_hz"]
+        if self.auto_lp is not None and low > FADE_CLOSED_HZ:
+            low = FADE_CLOSED_HZ * (low / FADE_CLOSED_HZ) ** self.auto_lp
+        if self.auto_hp is not None and high < BUILD_TOP_HZ:
+            high = high * (BUILD_TOP_HZ / high) ** self.auto_hp
         active = (
-            c["highpass_hz"] > 34.0,
-            c["lowpass_hz"] < 17500.0 or c["filter_lfo_depth"] > 0.002,
+            high > 34.0,
+            low < 17500.0 or c["filter_lfo_depth"] > 0.002,
             c["drive_db"] > 0.05,
             c["phaser_mix"] > 0.002,
             c["chorus_mix"] > 0.002,
@@ -103,9 +116,9 @@ class TrackFX:
         )
         hp, lp, drv, pha, cho, cmp_, dly, rev, eql, eqh = active
         if hp:
-            self.hp.cutoff_frequency_hz = c["highpass_hz"]
+            self.hp.cutoff_frequency_hz = high
         if lp:
-            self.lp.cutoff_hz = max(60.0, c["lowpass_hz"] * self._lfo_cut)
+            self.lp.cutoff_hz = max(60.0, low * self._lfo_cut)
         if eql:
             self.eq_lo.gain_db = c["eq_low_db"]
         if eqh:
@@ -266,6 +279,10 @@ class MasterBus:
         self._duck_step = BLOCK_SIZE / (0.07 * sr)       # full duck in ~70 ms
 
     def process(self, x: np.ndarray) -> np.ndarray:
+        return self.talk(self.bus(x))
+
+    def bus(self, x: np.ndarray) -> np.ndarray:
+        """Volume, compressor and limiter: the finished mix."""
         n = x.shape[1]
         if self.gain != self.gain_target:
             g = np.linspace(self.gain, self.gain_target, n, dtype=F32)
@@ -273,7 +290,11 @@ class MasterBus:
             x = x * g
         elif self.gain != 1.0:
             x = x * F32(self.gain)
-        x = soft_clip(self.board.process(x, self.sr, buffer_size=n, reset=False))
+        return soft_clip(self.board.process(x, self.sr, buffer_size=n, reset=False))
+
+    def talk(self, x: np.ndarray) -> np.ndarray:
+        """The push-to-talk duck, on the way to the speakers only."""
+        n = x.shape[1]
         d0 = self.duck
         if d0 != self.duck_target:
             step = self._duck_step * (n / BLOCK_SIZE)
@@ -286,8 +307,7 @@ class MasterBus:
             d = np.linspace(d0, d1, n, dtype=F32)
             x = (x * (1.0 - d) + low * d) * np.power(F32(10.0), d * F32(PTT_DUCK_DB / 20.0))
         self.duck = d1
-        np.clip(x, -1.0, 1.0, out=x)
-        return x
+        return np.clip(x, -1.0, 1.0)
 
 
 def click_sound(accent: bool, sr: int = SAMPLE_RATE) -> np.ndarray:

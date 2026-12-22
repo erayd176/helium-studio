@@ -7,6 +7,7 @@ worker pool; the audio thread only ever sees finished plans.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -14,6 +15,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -24,8 +26,11 @@ from backend.ai.agent import HeliumAgent, local_brain
 from backend.ai.music_theory import ChordTimeline
 from backend.audio import exporter, hum_to_midi, instruments, sampling, vocal_fx, vocal_recorder
 from backend.audio.engine import AudioEngine, RecordJob
+from backend.audio.fx_rack import FADE_CLOSED_HZ
 from backend.audio.instruments import midi_out, sf2_engine
 from backend.audio.mic import MicHub, list_devices
+from backend.audio.performance import Performance
+from backend.bars import BarJobs
 from backend.config import BEATS_PER_BAR, SAMPLE_RATE, settings
 from backend.state.history import describe_change
 from backend.state.models import HumConfig, SongState, VocalConfig
@@ -35,7 +40,10 @@ log = logging.getLogger("helium.studio")
 VERSION = "2.0.0"
 ACTIVITY_LOG = config.DATA_DIR / "activity.jsonl"
 KEEP_ACTIONS = 60
+VOICE_RENDER = 1             # raise it when a vocal chain changes, so old renders are not reused
 TAKE_PRE_S = 0.09            # hummed / beatboxed takes keep this much audio from before beat one
+
+TEXT = "_json"               # a message that brings its JSON along (see state_text)
 
 STARTERS = [
     {"id": "disco", "label": "Midnight disco", "hint": "118 BPM, D minor, strings and slap bass",
@@ -134,10 +142,21 @@ class Studio:
         self._rec_sent: tuple = ()
         self._timeline: ChordTimeline | None = None
         self._timeline_rev = -1
-        self._mix_timer = 0
+        self.bars = BarJobs(self.engine.transport)
+        self._drops: dict[str, tuple] = {}           # track -> (muted, solo) before and during a drop, bar it ends on
+        self._queued: tuple[int, int] | None = None  # (scene slot, bar line it waits for)
+        self._fade_mark = (-1, False)                # newest undo step when the last fade began, and whether it is the fade's
+        self._performance: Performance | None = None
+        self._live_files: list[dict] = []            # performances recorded in this run
+        self._exported: list[dict] = []              # files of the last export
+        self._voice_lock = threading.Lock()
+        self._rendering: set = set()                 # sung loops being rendered now
         self._devices: dict | None = None
         self._mic_source = "browser"
         self._sync_now = False                       # apply the next change at once, not on the bar
+        self._sync_bar = False                       # hold its mix back to the bar line as well
+        self._sync_fades: list | None = None
+        self._wire: dict[int, tuple] = {}            # id(note list) -> (the list, its JSON)
         self._hist_sig: tuple = ()
         self._takes: dict[str, tuple] = {}           # raw take path -> analysis (so re-reads are instant)
         self._actions: list[dict] = []               # finished commands of this run
@@ -151,6 +170,7 @@ class Studio:
         self.store.restore_autosave()
         self.engine.start()
         self.engine.sync(self.store.song)
+        self.bars.start()
         self.refresh_mic()
         self.pool.submit(self._warm_up)
 
@@ -159,7 +179,11 @@ class Studio:
             self.store._write_autosave()
         except Exception:  # pragma: no cover
             pass
+        self.bars.stop()
         self.mic.close_studio()
+        if self._performance is not None:            # closing the studio must not cost the recording
+            self._performance.finish()
+            self._performance.wait()
         self.engine.stop()
         self.pool.shutdown(wait=False, cancel_futures=True)
 
@@ -191,8 +215,9 @@ class Studio:
         self.broadcast({"type": "toast", "level": level, "message": message})
 
     def _on_state(self, song: SongState) -> None:
-        self.engine.sync(song, immediate=self._sync_now)
-        self.broadcast(self.state_msg())
+        self.engine.sync(song, immediate=self._sync_now, mix_on_bar=self._sync_bar, fades=self._sync_fades)
+        if self.outbox:
+            self.broadcast({"type": "state", TEXT: self.state_text()})
         hist = self.store.history()
         last = hist["entries"][hist["index"] - 1] if hist["index"] else None
         sig = (len(hist["entries"]), hist["index"], last["t"] if last else 0)
@@ -211,6 +236,28 @@ class Studio:
         data["scenes"] = [{"slot": k, "name": sc.name, "tracks": sum(1 for c in sc.clips.values() if not c.muted)}
                           for k, sc in sorted(song.scenes.items(), key=lambda kv: int(kv[0]) if kv[0].isdigit() else 99)]
         return data
+
+    def state_text(self) -> str:
+        """state_msg() as JSON. The notes of a song are nearly all of it and rarely change, so each
+        note list is written once and reused: a fader move costs the same on any song."""
+        song, wire = self.store.song, {}
+        lists = {tid: t.notes for tid, t in song.tracks.items()}
+        light = song.model_copy(update={"tracks": {tid: t.model_copy(update={"notes": []}) for tid, t in song.tracks.items()}})
+        data = {"type": "state", "song": self.wire_song(light), "rev": self.store.rev,
+                "can_undo": self.store.can_undo, "can_redo": self.store.can_redo}
+        parts = []
+        for tid, notes in lists.items():
+            hit = self._wire.get(id(notes))
+            if hit is None:
+                hit = (notes, json.dumps([n.model_dump() for n in notes], separators=(",", ":")))
+            wire[id(notes)] = hit
+            head = json.dumps({k: v for k, v in data["song"]["tracks"][tid].items() if k != "notes"}, separators=(",", ":"))
+            parts.append(f'{json.dumps(tid)}:{head[:-1]},"notes":{hit[1]}}}')
+        for k, v in list(self._wire.items())[-64:]:          # scenes come back to lists seen before
+            wire.setdefault(k, v)
+        self._wire = wire
+        data["song"]["tracks"] = "@"
+        return json.dumps(data, separators=(",", ":")).replace('"tracks":"@"', '"tracks":{' + ",".join(parts) + "}", 1)
 
     def state_msg(self) -> dict:
         return {"type": "state", "song": self.wire_song(self.store.song), "rev": self.store.rev,
@@ -246,6 +293,8 @@ class Studio:
             "sf2": getattr(sf2, "name", None) if sf2 else None,
             "midi_out": bool(midi_out.available()),
             "master_gain": float(settings.get("master_gain") or 0.9),
+            "launch_bars": int(settings.get("launch_bars") or 1),
+            "data_dir": str(config.DATA_DIR),
         }
 
     def catalog(self) -> dict:
@@ -291,8 +340,17 @@ class Studio:
             "triggers": [{"track": t, "role": r, "pitch": int(p), "vel": int(v)} for t, r, p, v in eng.drain_triggers()[-48:]],
             "duck": round(float(eng.master.duck), 3), "mic": round(min(1.0, self.mic.level if self.mic.alive() else 0.0), 3),
             "cpu": round(eng.cpu, 3), "underruns": eng.underruns, "pending": bool(eng.pending),
+            "queued": self._queued_msg(), "fades": eng.fades(),
+            "live_rec": None if self._performance is None else
+            {"on": self._performance.state != "waiting", "seconds": round(self._performance.seconds, 1)},
             "talking": self._ptt is not None,
         }
+
+    def _queued_msg(self) -> dict | None:
+        q = self._queued
+        if q is None or not self.engine.transport.playing:
+            return None
+        return {"slot": str(q[0]), "bars": max(1, q[1] - int(self.engine.transport.beat // BEATS_PER_BAR))}
 
     def context_for_model(self) -> dict:
         return {"mic_ready": self.mic_problem() is None, "can_undo": self.store.can_undo,
@@ -432,6 +490,10 @@ class Studio:
         if name == "transform_vocal":
             pre = str(a.get("vocal_preset") or "")
             return f"Voice: {pre.replace('_', ' ')}{on}" if pre else f"Voice style{on}"
+        if name == "fade":
+            return f"{str(a.get('action') or '').replace('_', ' ').capitalize()}, {a.get('bars') or 4} bars"
+        if name == "set_loop_length":
+            return f"Loop length: {a.get('bars')} bars"
         if name == "scene":
             return f"{str(a.get('action') or 'launch').capitalize()} scene {a.get('slot') or a.get('name') or ''}".strip()
         if name == "mix_and_arrange":
@@ -479,6 +541,8 @@ class Studio:
             return
         aid = uuid.uuid4().hex[:10]
         self.emit_action(aid, "acting", "ui", transcript=s["label"])
+        self.scene_launched()
+        self.cancel_fades()
         with self.edit_lock:
             if self.store.song.tracks:                      # starters replace what is there
                 res = tools.execute(self, [("mix_and_arrange", {"action": "clear_all"})] + s["calls"],
@@ -838,54 +902,103 @@ class Studio:
         loop = vocal_recorder.rotate_to_grid(loop, job.start_beat, total, spb)
         stamp = self._stamp()
         raw_path = vocal_recorder.save_wav(f"{tid}-{stamp}-raw.wav", loop, sr)
+        def place(t) -> None:                                # the new take on its track, not styled yet
+            t.raw_clip_path, t.clip_bpm, t.length_bars, t.transpose = str(raw_path), job.bpm, job.bars, 0
+            t.vocal = t.vocal or VocalConfig()
+
+        s = self.store.get()
+        t = s.tracks.get(tid)
+        if t is None:
+            self.countdown(job.mode, "error", job.bars, tid, message="The vocal track is gone.")
+            return
+        place(t)
+        path = self.voice_path(t, s)
+        out = vocal_fx.render_vocal(loop, t.vocal, s.model_copy(update={"bpm": job.bpm}), total, sr)
+        vocal_recorder.save_wav(path.name, out, sr)
         with self.edit_lock:
             s = self.store.get()
             t = s.tracks.get(tid)
             if t is None:
-                self.countdown(job.mode, "error", job.bars, tid, message="The vocal track is gone.")
                 return
-            cfg = t.vocal
-            song_for_fx = s.model_copy(update={"bpm": job.bpm})
-        out = vocal_fx.render_vocal(loop, cfg or VocalConfig(), song_for_fx, total, sr)
-        path = vocal_recorder.save_wav(f"{tid}-{stamp}.wav", out, sr)
-        with self.edit_lock:
-            s = self.store.get()
-            t = s.tracks.get(tid)
-            if t is None:
-                return
-            t.raw_clip_path, t.audio_clip_path, t.clip_bpm = str(raw_path), str(path), job.bpm
-            t.length_bars = job.bars
-            t.vocal = cfg or VocalConfig()
+            place(t)
+            t.audio_clip_path = str(path)
             t.muted = False
             self.store.commit(s, label=f"Vocal take on {tid}", source="take")
+            changed = self.voice_path(t, s) != path          # another style or key was chosen meanwhile
+        if changed:
+            self.render_vocal(tid)
         self.countdown(job.mode, "done", job.bars, tid, progress=1.0, message="Loop is in")
+
+    # ---- sung loops: the raw take is kept, what you hear is rendered from it
+    @staticmethod
+    def voice_path(track, song: SongState):
+        """Where the rendered loop of a take belongs. The name says everything it depends on, so
+        going back to an earlier style or key finds the file that is already there."""
+        cfg = track.vocal or VocalConfig()
+        needs = vocal_fx.follows_harmony(cfg)
+        sig = [VOICE_RENDER, cfg.model_dump_json(), track.transpose, track.length_bars, round(track.clip_bpm or song.bpm, 3),
+               [song.key, song.mode] if needs else None,
+               [(c.chord, c.bars) for c in song.progression] if needs == "chords" else None]
+        raw = Path(track.raw_clip_path)
+        stem = raw.stem[:-4] if raw.stem.endswith("-raw") else raw.stem
+        return config.RECORDINGS_DIR / f"{stem}-{hashlib.sha1(json.dumps(sig).encode()).hexdigest()[:10]}.wav"
+
+    def fit_voices(self, song: SongState, post: list) -> None:
+        """Before a commit: sung loops whose style, key or chords change with it. One that was
+        rendered before lands together with the rest, the others follow on a later bar."""
+        now = self.store.song
+        for t in sorted(song.tracks.values(), key=lambda t: t.muted):      # what is heard comes first
+            was = now.tracks.get(t.id)
+            if t.patch.engine != "audio_loop" or not t.raw_clip_path or was is None or was.raw_clip_path != t.raw_clip_path:
+                continue
+            path = self.voice_path(t, song)
+            if path == self.voice_path(was, now):
+                continue
+            if path.is_file():
+                t.audio_clip_path = str(path)
+            else:
+                post.append(lambda tid=t.id: self.render_vocal(tid))
 
     def render_vocal(self, track_id: str) -> None:
         self.pool.submit(self._render_vocal, track_id)
 
     def _render_vocal(self, tid: str) -> None:
+        path = None
         try:
             song = self.store.song
             t = song.tracks.get(tid)
             if t is None or not t.raw_clip_path:
                 return
-            cfg = t.vocal
-            self.toast("info", f"Styling {tid}…")
-            raw, sr = vocal_recorder.load_mono(t.raw_clip_path)
-            bpm = t.clip_bpm or song.bpm
-            out = vocal_fx.render_vocal(raw, cfg, song.model_copy(update={"bpm": bpm}), t.length_bars * float(BEATS_PER_BAR), sr)
-            path = vocal_recorder.save_wav(f"{tid}-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:4]}.wav", out, sr)
+            cfg = t.vocal or VocalConfig()
+            want = self.voice_path(t, song)
+            if t.audio_clip_path == str(want):
+                return
+            with self._voice_lock:
+                if want in self._rendering:                  # the running one brings it in
+                    return
+                self._rendering.add(want)
+            path = want
+            if not path.is_file():
+                self.toast("info", f"Styling {tid}…")
+                raw, sr = vocal_recorder.load_mono(t.raw_clip_path)
+                out = vocal_fx.render_vocal(raw, cfg, song.model_copy(update={"bpm": t.clip_bpm or song.bpm}),
+                                            t.length_bars * float(BEATS_PER_BAR), sr, t.transpose)
+                vocal_recorder.save_wav(path.name, out, sr)
             with self.edit_lock:
                 s = self.store.get()
                 tt = s.tracks.get(tid)
-                if tt is None or tt.raw_clip_path != t.raw_clip_path or tt.vocal != cfg:
-                    return                                   # superseded by a newer take or style
+                if tt is None or not tt.raw_clip_path or self.voice_path(tt, s) != path:
+                    return                                   # superseded by a newer take, style or key
                 tt.audio_clip_path = str(path)
                 self.store.commit(s, undoable=False)
             self.toast("success", f"{tid}: {cfg.vocal_preset.replace('_', ' ')} is in")
         except Exception as e:
             log.exception("vocal render failed")
             self.toast("error", f"Vocal styling failed: {e}")
+        finally:
+            if path is not None:
+                with self._voice_lock:
+                    self._rendering.discard(path)
 
     # ------------------------------------------------------------------ latency calibration
     def calibrate(self) -> None:
@@ -919,26 +1032,150 @@ class Studio:
         self.countdown("calibrate", "done", job.bars, "", progress=1.0, message=f"Latency set to {ms} ms")
 
     # ================================================================== mixer / transport / misc
-    def restore_mix_after(self, bars: int, restore: dict[str, tuple[bool, bool]]) -> None:
-        self._mix_timer += 1
-        token = self._mix_timer
-        tr = self.engine.transport
-        target = (math.floor(tr.beat / BEATS_PER_BAR + 1e-6) + 1 + bars) * BEATS_PER_BAR
+    def restore_mix_after(self, bars: int, changed: dict[str, tuple]) -> None:
+        """End a drop after `bars` bars. `changed` maps a track to its (muted, solo) before and
+        during it. Only what is still as the drop left it goes back: a scene launched meanwhile, or
+        a mute the user flipped, stays."""
+        with self.edit_lock:
+            bar = self.bars.next_bar() + bars
+            for tid, (before, during) in changed.items():
+                waiting = self._drops.get(tid)
+                if waiting is not None:                      # a drop inside a drop: back to the first one's start
+                    before = waiting[0]
+                self._drops[tid] = (before, during, bar)
+        self.bars.add(f"drop:{bar}", bar, lambda: self._end_drop(bar))
 
-        def wait():
-            lead = 1.5 * config.BLOCK_SIZE / tr.spb          # commit a block early: it lands on the bar
-            deadline = time.monotonic() + (bars + 2) * BEATS_PER_BAR * 60.0 / max(40.0, tr.bpm) + 5
-            while tr.beat < target - lead and time.monotonic() < deadline:
-                if not tr.playing or token != self._mix_timer:
-                    return
-                time.sleep(0.004)
+    def _end_drop(self, bar: int) -> None:
+        with self.edit_lock:
+            s = self.store.get()
+            for tid in [k for k, d in self._drops.items() if d[2] == bar]:
+                (muted, solo), (was_muted, was_solo), _ = self._drops.pop(tid)
+                t = s.tracks.get(tid)
+                if t is None:
+                    continue
+                if t.muted == was_muted:
+                    t.muted = muted
+                if t.solo == was_solo:
+                    t.solo = solo
+            self.commit(s, on_bar=True, undoable=False)
+
+    def _forget_drops(self) -> None:
+        self.bars.cancel("drop:")
+        self._drops.clear()
+
+    # ---- scenes that wait for a longer bar line
+    def bars_to_launch(self, every: int | None = None) -> int:
+        """Bars until a scene launched now would come in, counted from the running bar: 1 is the
+        next bar line, 0 means the loop is stopped."""
+        if not self.engine.transport.playing:
+            return 0
+        every = max(1, int(every or settings.get("launch_bars") or 1))
+        nxt = self.bars.next_bar()
+        return 1 + (-nxt) % every
+
+    def queue_launch(self, slot: int, every: int | None = None) -> None:
+        wait = self.bars_to_launch(every)
+        bar = self.bars.next_bar() + max(0, wait - 1)
+
+        def go() -> None:
+            self._queued = None
+            if str(slot) in self.store.song.scenes:
+                name = self.store.song.scenes[str(slot)].name
+                tools.execute(self, [("scene", {"action": "launch", "slot": slot, "_due": True})],
+                              label=f"Launch scene {slot} “{name}”", source="scene")
+        self._queued = (slot, bar)
+        self.bars.add("launch", bar, go)
+
+    def waiting_scene(self) -> int | None:
+        return self._queued[0] if self._queued is not None else None
+
+    # ---- the performance, as the room hears it
+    @property
+    def performing(self) -> bool:
+        return self._performance is not None
+
+    def record_performance(self, on: bool) -> None:
+        with self.edit_lock:
+            p = self._performance
+            if on == (p is not None):
+                return
+            if not on:
+                p.finish()
+                return
+            name = f"live-{time.strftime('%Y%m%d-%H%M%S')}"
+            p = Performance(config.EXPORTS_DIR / name / f"{name}.wav", self._performance_ended, self.engine.sr)
+            self._performance = p
+            playing = self.engine.transport.playing
+            self.engine.command(lambda: setattr(self.engine, "tap", p.armed(playing).feed))
+        self.toast("info", "Recording what you play, from the next bar line" if playing else "Recording starts when you press play")
+
+    def _performance_ended(self, p: Performance) -> None:
+        self.engine.command(lambda: setattr(self.engine, "tap", None))
+        if self._performance is p:
+            self._performance = None
+        if p.failed:
+            self.toast("error", f"The recording stopped: {p.failed}")
+        elif not p.frames:
+            self.toast("info", "Nothing was played, so nothing was recorded")
+        else:
+            self._live_files = [{"name": p.path.name, "url": f"/exports/{p.path.parent.name}/{p.path.name}", "kind": "live"}] + self._live_files[:9]
+            self._send_files()
+            m, s = divmod(int(round(p.seconds)), 60)
+            self.toast("success", f"Recorded {m}:{s:02d}. The WAV is in the export menu")
+
+    def _send_files(self) -> None:
+        self.broadcast({"type": "export", "files": self._exported + self._live_files})
+
+    def cancel_launch(self) -> bool:
+        self._queued = None
+        return self.bars.cancel("launch") > 0
+
+    def scene_launched(self) -> None:
+        """A scene sets every mute itself, so nothing that was waiting may undo it."""
+        self.cancel_launch()
+        self._forget_drops()
+
+    # ---- fades over several bars
+    def after_fade(self, bars: int, ids: list[str], kind: str) -> None:
+        """What a fade leaves behind once it is through: the track muted, its filter closed, or,
+        when the whole mix faded out, the loop stopped."""
+        bar = self.bars.next_bar() + bars
+
+        def end() -> None:
             with self.edit_lock:
                 s = self.store.get()
-                for tid, (muted, solo) in restore.items():
-                    if tid in s.tracks:
-                        s.tracks[tid].muted, s.tracks[tid].solo = muted, solo
-                self.store.commit(s, undoable=False)
-        self.pool.submit(wait)
+                if not ids:
+                    return self.transport("stop")
+                there = [s.tracks[i] for i in ids if i in s.tracks]
+                for t in there:
+                    if kind == "out":
+                        t.muted = True
+                    else:
+                        t.fx.lowpass_hz = FADE_CLOSED_HZ
+                names = ", ".join(t.id for t in there)
+                self.commit(s, on_bar=True, label=f"Faded out {names}" if kind == "out" else f"Closed the filter on {names}")
+        # the whole mix: stop on the bar line, not a moment before the last of it has faded
+        self.bars.add(f"fade:{kind}:{','.join(sorted(ids))}", bar, end, on_stop=bool(ids))
+
+    def cancel_fades(self) -> bool:
+        """Stop what is moving and go back to the plain mix."""
+        running = bool(self.engine.fades())
+        self.bars.cancel("fade:")
+        self.engine.clear_fades()
+        return running
+
+    def commit(self, song: SongState, on_bar: bool = False, fades: list | None = None, **kw) -> None:
+        """store.commit, with a say in when the mix is heard. `on_bar`: mutes, levels and effects
+        land on the bar line with the notes. `fades` start on that bar line."""
+        with self.edit_lock:
+            before = self.store.top
+            self._sync_bar, self._sync_fades = on_bar or bool(fades), fades
+            try:
+                self.store.commit(song, **kw)
+            finally:
+                self._sync_bar, self._sync_fades = False, None
+            if fades:
+                self._fade_mark = (self.store.top, self.store.top != before)
 
     def set_mix(self, track_id: str, gain=None, pan=None, muted=None, solo=None) -> None:
         with self.edit_lock:
@@ -986,23 +1223,41 @@ class Studio:
                 s.playing = want
                 self.store.commit(s, undoable=False)
 
-    def undo(self) -> None:
+    def undo(self, steps: int = 1, quiet: bool = False) -> None:
+        """What is still on its way goes first: a scene that waits for its bar, a running fade."""
+        if self.cancel_launch():
+            self.toast("info", "The waiting scene is called off")
+            return
         with self.edit_lock:
-            label = self.store.undo()
-        self.toast("info", f"Undid: {label}" if label else "Nothing to undo")
+            mark, own_step = self._fade_mark
+            if mark == self.store.top and self.engine.fades():       # the fade is the last thing that was done
+                self.cancel_fades()
+                if not own_step:                                     # and has changed nothing in the song yet
+                    self.toast("info", "Stopped the fade")
+                    return
+            label = None
+            for _ in range(max(1, steps)):
+                done = self.store.undo()
+                label = label or done
+                if done is None:
+                    break
+        if not quiet:
+            self.toast("info", f"Undid: {label}" if label else "Nothing to undo")
 
-    def redo(self) -> None:
+    def redo(self, quiet: bool = False) -> None:
         with self.edit_lock:
             label = self.store.redo()
-        self.toast("info", f"Redid: {label}" if label else "Nothing to redo")
+        if not quiet:
+            self.toast("info", f"Redid: {label}" if label else "Nothing to redo")
 
     def start_export(self, fmt: str) -> None:
         def work():
             try:
                 self.toast("info", "Bouncing…")
                 files = exporter.export_session(self.store.get(), fmt)
-                self.broadcast({"type": "export", "files": files})
-                self.toast("success", f"Exported {len(files)} file{'s' if len(files) != 1 else ''} to data/exports")
+                self._exported = files
+                self._send_files()
+                self.toast("success", f"Exported {len(files)} file{'s' if len(files) != 1 else ''} to {config.EXPORTS_DIR}")
             except Exception as e:
                 log.exception("export failed")
                 self.toast("error", f"Export failed: {e}")
@@ -1021,6 +1276,10 @@ class Studio:
                 return
             settings.set("master_gain", g)
             self.engine.set_master_gain(g)
+        elif key == "launch_bars":
+            if value not in (1, 2, 4, 8):
+                return
+            settings.set("launch_bars", int(value))
         elif key == "mic_source":
             if value not in ("auto", "studio", "browser"):
                 return
@@ -1041,6 +1300,9 @@ class Studio:
         self.broadcast({"type": "config", "config": self.config()})
 
     def session(self, action: str, name: str | None = None) -> None:
+        if action in ("new", "load"):
+            self.scene_launched()
+            self.cancel_fades()
         if action == "new":
             with self.edit_lock:
                 self.store.new_session()
@@ -1092,6 +1354,9 @@ class Studio:
         if action in ("play", "stop", "toggle"):
             self.transport(action)
             return {"ok": True}
+        if action == "record":
+            self.record_performance(not self.performing)
+            return {"ok": True, "recording": self.performing}
         if action == "undo":
             self.undo()
             return {"ok": True}

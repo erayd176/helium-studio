@@ -3,7 +3,7 @@
 **A music studio you talk to.** A loop plays. You hold a key, say what you want, and it
 changes on the next bar. What is hard to put into words you can hum, beatbox or sing.
 
-[![Watch the 30-second demo: three requests build a disco loop](docs/img/demo-poster.jpg)](docs/demo.mp4)
+[![Watch the 30-second demo: three requests build a disco loop](docs/img/demo-poster.jpg)](https://cdn.jsdelivr.net/gh/erayd176/helium-studio@v2.0.0/docs/demo.mp4)
 
 <sub>▶ Click for the 30-second demo, sound on. Three requests, one loop. They were sent as text for the recording, and the wait after the first one is shortened.</sub>
 

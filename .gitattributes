@@ -2,3 +2,5 @@
 *.command  text eol=lf
 *.bat      text eol=crlf
 *.ps1      text eol=crlf
+# not in the download zip, to keep it small
+docs/demo.mp4 export-ignore

@@ -3,16 +3,12 @@
 **A music studio you talk to.** A loop plays. You hold a key, say what you want, and it
 changes on the next bar. What is hard to put into words you can hum, beatbox or sing.
 
-![Helium Studio: tracks on the left, the audio-reactive stage in the middle, the command log on the right](docs/img/studio.jpg)
+[![Watch the 30-second demo: three requests build a disco loop](docs/img/demo-poster.jpg)](docs/demo.mp4)
 
-<sub>The interface in its built-in demo mode (`?mock=1`).</sub>
+<sub>▶ Click for the 30-second demo, sound on. Three requests, one loop. They were sent as text for the recording, and the wait after the first one is shortened.</sub>
 
-> [!NOTE]
-> **Work in progress.** I am building this in the open and it changes quickly. The core loop
-> (talk, hum, beatbox, sing, scenes, export) works and is covered by automated checks on Linux,
-> Windows and macOS, but people have only used it on one Linux machine so far, and plenty is
-> still rough or missing.
-> [Status and roadmap](#status-and-roadmap) says plainly what holds up and what does not.
+**Works today:** asking for chords, bass, drums, keys and sound changes; humming, beatboxing and singing parts in; scenes, undo and export.<br>
+**Still rough:** quiet or breathy humming, and Windows and Mac, which pass the automated checks but have not been played on real machines yet. [More on both](#status-and-roadmap), or [tell me how it went](https://github.com/erayd176/helium-studio/issues).
 
 ## What it is
 
@@ -31,6 +27,10 @@ on your machine by a real-time audio engine written in Python, and every change,
 spoken, clicked or performed, lands on a bar line so the music never stops.
 
 ## Try it
+
+Get it, start it, add a key. The key is only needed for talking to it.
+
+### 1. Get it and start it
 
 **Windows 10 or 11 (64-bit Intel/AMD), beta**
 
@@ -64,6 +64,24 @@ and downloads a 32 MB bank of sampled instruments. After that it starts in secon
 **You also need** a current desktop browser (developed against Chrome), a microphone, and
 headphones, so the microphone hears you and not the loop.
 
+### 2. Add a key to talk to it
+
+Get a key from [OpenRouter](https://openrouter.ai/keys) or [Google AI Studio](https://aistudio.google.com/apikey),
+put it into the file `backend/.env` (created on the first start), save, and start the studio again:
+
+```
+OPENROUTER_API_KEY=sk-or-...      # OpenRouter, model google/gemini-helium
+# or
+GEMINI_API_KEY=...                # Google directly, model gemini-helium
+```
+
+To open that file from a terminal in the studio's folder: `notepad backend\.env` on Windows,
+`open -e backend/.env` on a Mac. Finder hides files that start with a dot.
+
+**Without a key**, everything except the model works: starter grooves, the sound library, the
+inspector, hummed, beatboxed and sung takes, scenes, history and export. Typed commands then
+understand the basics ("house 909 drums", "add a nylon guitar", "mute bass", "120 bpm", "scene 2").
+
 <details>
 <summary><b>Details: what gets installed, and running from a git clone</b></summary>
 
@@ -78,19 +96,6 @@ headphones, so the microphone hears you and not the loop.
 - Intel Macs and Windows on ARM are not supported: Numba and Pedalboard have no builds for them.
 </details>
 
-**No API key is needed to look around.** Without one, everything except the model works:
-starter grooves, the sound library, the inspector, hummed, beatboxed and sung takes, scenes,
-history and export. Typed commands then understand the basics ("house 909 drums", "add a nylon
-guitar", "mute bass", "120 bpm", "scene 2").
-
-To talk to it, put one key into `backend/.env` (created on the first run):
-
-```
-OPENROUTER_API_KEY=sk-or-...      # OpenRouter, model google/gemini-helium
-# or
-GEMINI_API_KEY=...                # Google directly, model gemini-helium
-```
-
 <details>
 <summary><b>What leaves your machine</b></summary>
 
@@ -103,7 +108,7 @@ The server has no login. It listens on `127.0.0.1` only and refuses requests tha
 pages on other sites. Do not expose it to a network you do not trust.
 </details>
 
-### Your first five minutes
+### 3. Your first five minutes
 
 1. Pick a starter ("Midnight disco", "Piano house", "Lo-fi afternoon" ...). A loop starts.
 2. Hold `Space` and say *"add a funky slap bass"*, or press `/` and type it.

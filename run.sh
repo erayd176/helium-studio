@@ -18,12 +18,17 @@ if [ ! -x .venv/bin/python ]; then
       echo "Helium Studio needs a Mac with Apple Silicon (M1 or newer): Numba no longer supports Intel Macs." >&2
       exit 1
     fi
-    if ! command -v uv >/dev/null; then              # into this folder only; it brings the right Python
-      export UV_INSTALL_DIR="$PWD/.uv" UV_NO_MODIFY_PATH=1
-      [ -x .uv/uv ] || curl -LsSf https://astral.sh/uv/install.sh | sh
-      PATH="$UV_INSTALL_DIR:$PATH"
-    fi
     export UV_PYTHON_PREFERENCE=only-managed
+  fi
+  # python-rtmidi has ready-made builds for Python 3.11 and 3.12 only. Without one of those, uv brings 3.11.
+  if ! command -v uv >/dev/null \
+     && { [ -n "$MAC" ] || ! python3 -c 'import sys; sys.exit(sys.version_info[:2] not in ((3, 11), (3, 12)))' 2>/dev/null; }; then
+    export UV_INSTALL_DIR="$PWD/.uv" UV_NO_MODIFY_PATH=1         # into this folder only
+    if [ ! -x .uv/uv ] && ! curl -LsSf https://astral.sh/uv/install.sh | sh; then
+      echo "Could not fetch uv, which installs the right Python. Install it yourself (https://docs.astral.sh/uv/) and start again." >&2
+      exit 1
+    fi
+    PATH="$UV_INSTALL_DIR:$PATH"
   fi
   echo "Setting up the Python environment (one time, a few minutes)…"
   # an interrupted setup must not look finished at the next start
@@ -31,13 +36,10 @@ if [ ! -x .venv/bin/python ]; then
   if command -v uv >/dev/null; then
     uv venv --python 3.11 .venv
     uv pip install --python .venv/bin/python -r backend/requirements.lock
-  elif command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  else
     python3 -m venv .venv
     .venv/bin/pip install --upgrade pip
     .venv/bin/pip install -r backend/requirements.lock
-  else
-    echo "Python 3.11 or newer is needed. Install it, or install uv (https://docs.astral.sh/uv/), which fetches it for you." >&2
-    exit 1
   fi
   trap - EXIT
   if [ -n "$MAC" ] && [ ! -e /opt/homebrew/lib/libfluidsynth.dylib ]; then

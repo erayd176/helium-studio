@@ -9,8 +9,9 @@ changes on the next bar. What is hard to put into words you can hum, beatbox or 
 
 > [!NOTE]
 > **Work in progress.** I am building this in the open and it changes quickly. The core loop
-> (talk, hum, beatbox, sing, scenes, export) works and is covered by automated checks, but it
-> has only been used on one Linux machine so far, and plenty is still rough or missing.
+> (talk, hum, beatbox, sing, scenes, export) works and is covered by automated checks on Linux,
+> Windows and macOS, but people have only used it on one Linux machine so far, and plenty is
+> still rough or missing.
 > [Status and roadmap](#status-and-roadmap) says plainly what holds up and what does not.
 
 ## What it is
@@ -31,24 +32,51 @@ spoken, clicked or performed, lands on a bar line so the music never stops.
 
 ## Try it
 
+**Windows 10 or 11 (64-bit Intel/AMD), beta**
+
+1. Download `helium-studio.zip` from the [Releases page](https://github.com/erayd176/helium-studio/releases)
+   and unpack it (right-click, *Extract All*).
+2. Double-click `Helium Studio.bat`. If Windows warns about an unknown publisher, choose
+   *More info → Run anyway*; the files are not signed.
+
+**Mac with Apple Silicon (M1 or newer), beta**
+
+1. For the sampled instruments, install [Homebrew](https://brew.sh) first. Without it you get the
+   201 synthesised sounds.
+2. Download and unpack the same zip.
+3. Double-click `Helium Studio.command`. macOS blocks it the first time because it is not signed:
+   open *System Settings → Privacy & Security* and choose *Open Anyway*. Or open Terminal, type
+   `bash ` and a space, drag `run.sh` onto the window and press Enter.
+
+**Linux**
+
 ```bash
+sudo apt install libportaudio2 libfluidsynth3      # Debian/Ubuntu names
 git clone https://github.com/erayd176/helium-studio.git
 cd helium-studio
 ./run.sh
 ```
 
-The first run takes a few minutes: it creates a Python environment, builds the UI and
-downloads a 32 MB bank of sampled instruments. After that it starts in seconds and opens
-`http://127.0.0.1:8000`.
+The first start takes a few minutes and needs the internet: it sets up Python and its packages,
+and downloads a 32 MB bank of sampled instruments. After that it starts in seconds and opens
+`http://127.0.0.1:8000`. Keep the terminal window open while you play; closing it stops the studio.
 
-**You need**
+**You also need** a current desktop browser (developed against Chrome), a microphone, and
+headphones, so the microphone hears you and not the loop.
 
-- Linux (developed and tested on Ubuntu 25.04; see [status](#status-and-roadmap) for other systems)
-- Python 3.11 or newer, or [uv](https://docs.astral.sh/uv/), which fetches it for you
-- Node.js 20.19 or newer with pnpm or npm, once, to build the UI
-- Two system libraries: `sudo apt install libportaudio2 libfluidsynth3`
-- A current desktop browser (developed against Chrome), a microphone, and headphones, so the
-  microphone hears you and not the loop
+<details>
+<summary><b>Details: what gets installed, and running from a git clone</b></summary>
+
+- Python packages go into `.venv` in the studio's folder. If you do not have
+  [uv](https://docs.astral.sh/uv/), it is put into `.uv` there and downloads Python 3.11 to its own
+  folder in your user account. On Linux, an installed Python 3.11 or 3.12 is used instead if there is one.
+- On Windows, FluidSynth is downloaded from its project page into `assets\bin`. If the Visual C++
+  runtime is missing, the launcher stops and gives you Microsoft's link.
+- On a Mac, `run.sh` installs FluidSynth with Homebrew.
+- The zip contains the built UI. A git clone does not, so building it needs Node.js 20.19 or newer
+  once. From a clone, start with `Helium Studio.bat` on Windows and `./run.sh` elsewhere.
+- Intel Macs and Windows on ARM are not supported: Numba and Pedalboard have no builds for them.
+</details>
 
 **No API key is needed to look around.** Without one, everything except the model works:
 starter grooves, the sound library, the inspector, hummed, beatboxed and sung takes, scenes,
@@ -102,7 +130,7 @@ The full manual is a 27-page PDF: [`docs/Helium-Studio-Guide.pdf`](docs/Helium-S
 | **Sing** | Bar-locked vocal loops of up to 16 bars with 26 voice chains: pitch correction to the key, the chords or any note, harmony stacks, doubler, vocoder, stutter, reverse. |
 | **Scenes** | Eight snapshots of who plays what. Save with `Shift+1..8`, launch with `1..8`, on the bar. |
 | **History** | Every step is listed with what changed. Click one to go back there. |
-| **Export** | Mix, stems, multi-track MIDI and the session file. A virtual MIDI port lets another DAW record along. |
+| **Export** | Mix, stems, multi-track MIDI and the session file. A virtual MIDI port lets another DAW record along (on Windows, create one with [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) first). |
 
 <p>
 <img src="docs/img/sounds.jpg" width="32%" alt="The sound browser with 475 sounds in 15 families">
@@ -143,17 +171,32 @@ count-in. An 8-bar take over an 8-bar melody therefore covers the whole phrase.
 </details>
 
 <details>
-<summary><b>Hotkeys from anywhere on the desktop (GNOME)</b></summary>
+<summary><b>Hotkeys from anywhere on the desktop</b></summary>
 
-`scripts/hotkeys.sh` triggers the same actions while another window has focus. It talks to the
-running studio over HTTP. `install` binds `Ctrl+Alt+Space` to talk, and `Ctrl+Alt` with `H`, `B`,
-`V`, `P`, `Z` and `X` to hum, beatbox, sing, play/stop, undo and cancel.
+With the studio running, these work while another window has focus: `Ctrl+Alt+Space` to talk, and
+`Ctrl+Alt` with `H`, `B`, `V`, `P`, `Z` and `X` to hum, beatbox, sing, play/stop, undo and cancel.
+
+**Windows:** double-click `Helium Hotkeys.bat` and keep its window open.
+
+**Linux (GNOME):** `scripts/hotkeys.sh` triggers the same actions while another window has focus. It talks to the
+running studio over HTTP, and `install` binds the keys above.
 
 ```bash
 scripts/hotkeys.sh install
 scripts/hotkeys.sh uninstall
 scripts/hotkeys.sh talk        # or bind this command to any key yourself
 ```
+
+**macOS:** in the Shortcuts app, make a shortcut with the action *Run Shell Script* and one of these
+commands, then give it a keyboard shortcut in its details:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/hotkey/talk          # or hum, beatbox, toggle, undo, cancel
+curl -X POST "http://127.0.0.1:8000/api/hotkey/vocal?bars=loop"
+```
+
+On Windows and macOS the studio listens through the browser tab by default, so keep that tab open
+with its microphone on, or switch *Settings → Microphone* to *Studio*.
 </details>
 
 ## How it works
@@ -219,6 +262,11 @@ never play through the speakers; they "hum", "beatbox" and "sing" with synthetic
 .venv/bin/python -m backend.test_jam --offline   # a scripted jam: levels, seams, timing
 ```
 
+On Windows, write `.venv\Scripts\python` instead of `.venv/bin/python`. GitHub Actions runs all four
+on Linux, Windows and macOS for every push, after starting the download zip with each system's
+launcher. Those shared machines have no microphone and uneven speed, so there underruns are
+reported but do not fail the run.
+
 What they report on the development machine (Ryzen 7 8845HS, Ubuntu 25.04):
 
 | | |
@@ -233,12 +281,12 @@ less tidy, which is what the calibration and the roadmap below are for.
 
 ## Configuration
 
-Set in `backend/.env`, or in the shell before `./run.sh`. Most of it is also in the settings panel.
+Set in `backend/.env`, or in the shell before starting the launcher. Most of it is also in the settings panel.
 
 | | |
 | --- | --- |
 | Recording latency | Default 60 ms. If takes sit early or late against the beat, run *Settings → Calibrate* with speakers on, or adjust it by hand. |
-| Microphone | `studio` uses this machine's input directly, which the desktop hotkeys need when the tab is not focused. With a Bluetooth headset as the default input it switches to the browser microphone, because opening a headset mic drops it to phone quality. |
+| Microphone | `studio` uses this machine's input directly, so takes and desktop hotkeys do not depend on the browser tab. On Windows and macOS, *Auto* means the browser microphone. On Linux it means `studio`; with a Bluetooth headset as the default input it switches to the browser microphone, because opening a headset mic drops it to phone quality. |
 | More sampled sounds | `.venv/bin/python -m scripts.fetch_sounds --list` shows free SoundFonts (grand pianos, guitars, a larger General MIDI set). Any `.sf2` in `assets/soundfonts/` joins the library at the next start. |
 | `HELIUM_THINKING=minimal` | Faster replies, at the cost of some musical thought. |
 | `HELIUM_PROVIDER=none` | Never call a model, even with a key present. |
@@ -260,9 +308,9 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 
 **Rough or missing**
 
-- **One machine so far.** Everything was developed and tested on a single Ubuntu machine. macOS
-  has not been tried (the dependencies exist there, `run.sh` should work, the desktop hotkeys
-  will not). Windows has not been tried either; WSL is the likeliest route.
+- **Windows and macOS are in beta.** The automated checks pass there, on machines without real
+  speakers or a microphone. Nobody has played it on a real PC or Mac yet, so sound, microphone and
+  latency are the things to watch. Reports are very welcome.
 - **Latency is per setup.** The 60 ms default is a guess for your hardware. Calibrate before
   judging take timing. Bluetooth microphones are a poor fit.
 - **Real voices are harder than test voices.** Quiet, breathy or very low humming still produces
@@ -282,7 +330,7 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 - Loop-pedal style overdubs on an existing take.
 - Hosting VST3 instruments. Pedalboard can already do it; a trial with Surge XT worked.
 - A newer pitch tracker for quiet and breathy voices.
-- macOS and Windows.
+- A signed desktop app for Windows and macOS, without a terminal window.
 
 ## Contributing
 

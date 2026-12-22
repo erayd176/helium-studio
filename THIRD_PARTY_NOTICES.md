@@ -2,7 +2,8 @@
 
 Helium Studio's own code is under the MIT licence (see `LICENSE`). It builds on the work
 below. None of the Python or JavaScript packages are copied into this repository; they are
-installed by `./run.sh` from PyPI and npm under their own licences.
+installed by the launchers from PyPI and npm under their own licences. The release zip also contains
+the built UI, which includes the JavaScript packages below.
 
 ## Worth knowing before you redistribute
 
@@ -10,7 +11,8 @@ installed by `./run.sh` from PyPI and npm under their own licences.
   repository only imports it. If you ship a bundle that contains Pedalboard, the bundle as a
   whole falls under the GPLv3.
 - **FluidSynth**, **libsoxr** and **libsndfile** are LGPL libraries, used unmodified through
-  their Python bindings.
+  their Python bindings. On Windows, `scripts/fetch_fluidsynth.py` downloads the FluidSynth
+  project's own build on the first start; it is not part of this repository or the release zip.
 
 ## Sampled instruments
 

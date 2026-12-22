@@ -34,7 +34,7 @@ spoken, clicked or performed, lands on a bar line so the music never stops.
 
 **Windows 10 or 11 (64-bit Intel/AMD), beta**
 
-1. Download `helium-studio.zip` from the [Releases page](https://github.com/erayd176/helium-studio/releases)
+1. [Download `helium-studio.zip`](https://github.com/erayd176/helium-studio/releases/latest/download/helium-studio.zip)
    and unpack it (right-click, *Extract All*).
 2. Double-click `Helium Studio.bat`. If Windows warns about an unknown publisher, choose
    *More info → Run anyway*; the files are not signed.
@@ -43,7 +43,7 @@ spoken, clicked or performed, lands on a bar line so the music never stops.
 
 1. For the sampled instruments, install [Homebrew](https://brew.sh) first. Without it you get the
    201 synthesised sounds.
-2. Download and unpack the same zip.
+2. [Download the same zip](https://github.com/erayd176/helium-studio/releases/latest/download/helium-studio.zip) and unpack it.
 3. Double-click `Helium Studio.command`. macOS blocks it the first time because it is not signed:
    open *System Settings → Privacy & Security* and choose *Open Anyway*. Or open Terminal, type
    `bash ` and a space, drag `run.sh` onto the window and press Enter.

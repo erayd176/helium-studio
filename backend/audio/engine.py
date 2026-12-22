@@ -341,16 +341,16 @@ class AudioEngine:
             try:
                 _, t = self._q.get(timeout=0.2)
                 self._cb_timeline = t
-                self._cb_time = time.perf_counter()
+                # when a sound card would have taken it, however late this thread woke up: a clock
+                # that lags and then catches up would misplace the microphone audio of the next seconds
+                self._cb_time = nxt
             except queue.Empty:
                 continue
             nxt += period
             delay = nxt - time.perf_counter()
             if delay > 0:
                 time.sleep(delay)
-            elif delay < -2 * period:
-                # after a stall carry on from here, as a sound card does: rushing to catch up
-                # would misplace the microphone audio of the next few seconds
+            elif delay < -0.5:
                 nxt = time.perf_counter()
 
     def device_timeline_now(self) -> float:

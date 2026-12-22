@@ -96,12 +96,12 @@ class Client:
             elif k == "state":
                 self.song, self.rev = m["song"], m["rev"]
             elif k == "telemetry":
-                self.tele, self.tele_at = m, time.monotonic()
+                self.tele, self.tele_at = m, time.perf_counter()
             elif k == "history":
                 self.history = m
             elif k == "countdown":
                 if m.get("phase") == "recording" and self.rec_beat is None:
-                    self.rec_beat, self.rec_at = self.beat_now(), time.monotonic()
+                    self.rec_beat, self.rec_at = self.beat_now(), time.perf_counter()
                 if m.get("phase") == "armed":
                     self.armed_left = max(self.armed_left, float(m.get("beats_left") or 0))
                 self.countdown = m
@@ -114,8 +114,8 @@ class Client:
         await self.ws.send(json.dumps(msg))
 
     async def wait(self, cond, timeout: float, what: str) -> bool:
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
+        end = time.perf_counter() + timeout
+        while time.perf_counter() < end:
             if cond():
                 return True
             await asyncio.sleep(0.02)
@@ -127,11 +127,11 @@ class Client:
         await self.send(type="tool", name=name, args=args, quiet=True, **extra)
         return await self.wait(lambda: self.rev > rev, 6, f"{name} to apply")
 
-    def beat_now(self) -> float | None:
+    def beat_now(self, at: float | None = None) -> float | None:
         t = self.tele
         if not t or not t.get("playing"):
             return None
-        return t["pos"] + (time.monotonic() - self.tele_at) * t["bpm"] / 60.0
+        return t["pos"] + ((time.perf_counter() if at is None else at) - self.tele_at) * t["bpm"] / 60.0
 
     async def _mic_loop(self):
         """A fake browser microphone: 20 ms chunks of float32, synthesised from the beat the
@@ -141,12 +141,13 @@ class Client:
         hat_band = signal.butter(2, 6500, "highpass", fs=SR)
         rng = np.random.default_rng(1)
         n = SR // 50
-        nxt = time.monotonic()
+        nxt = time.perf_counter()
         last_hit = -1.0
         hit_buf = np.zeros(0, dtype=np.float32)
         while True:
             x = rng.standard_normal(n).astype(np.float32) * 0.0015
-            beat = self.beat_now()
+            # what a microphone heard does not move because the program woke up late to send it
+            beat = self.beat_now(at=nxt)
             want = self.mic_fn(beat) if (self.mic_fn and beat is not None) else None
             if isinstance(want, (int, float)):
                 f = 440.0 * 2 ** ((want - 69) / 12)
@@ -173,13 +174,13 @@ class Client:
             except Exception:
                 return
             nxt += n / SR
-            await asyncio.sleep(max(0.0, nxt - time.monotonic()))
+            await asyncio.sleep(max(0.0, nxt - time.perf_counter()))
 
     async def take(self, action: str, bars, perform, track_id: str | None = None, timeout: float = 40.0, trigger=None) -> dict:
         """Press the take key (or call `trigger` instead), perform during the recording, wait for the result."""
         self.countdown = {}
         self.rec_beat, self.rec_at, self.armed_left = None, 0.0, 0.0
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         self.mic_fn = perform
         msg = dict(type="hotkey", action=action, bars=bars)
         if track_id:
@@ -225,11 +226,11 @@ async def run(port: int) -> None:
               " ".join(f"{k}={v:.2f}" for k, v in lv.items()))
 
         print("\n== sound browsing (applies at once) ==")
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         await c.tool("change_instrument_patch", dict(track_id="piano", engine="struck", preset="felt_piano"), now=True, coalesce="browse:piano")
         await c.tool("change_instrument_patch", dict(track_id="piano", engine="wavetable", preset="crystal_bell"), now=True, coalesce="browse:piano")
         await c.tool("change_instrument_patch", dict(track_id="piano", engine="struck", preset="vibraphone"), now=True, coalesce="browse:piano")
-        check(c.song["tracks"]["piano"]["patch"]["preset"] == "vibraphone", "three sounds auditioned", f"{(time.monotonic() - t0) * 1000:.0f} ms for all three")
+        check(c.song["tracks"]["piano"]["patch"]["preset"] == "vibraphone", "three sounds auditioned", f"{(time.perf_counter() - t0) * 1000:.0f} ms for all three")
         browse_steps = [e for e in c.history["entries"] if "piano" in e["label"].lower() and e["label"].startswith("Sound")]
         check(len(browse_steps) == 1, "browsing is one history step, not three", str([e["label"] for e in browse_steps]))
         await c.tool("change_instrument_patch", dict(track_id="guitar", params={"amp": "crunch", "gain": 0.5, "damp": 0.4}))
@@ -331,8 +332,8 @@ async def run(port: int) -> None:
         await c.tool("change_instrument_patch", dict(track_id="guitar", engine="plucked", preset="steel_guitar"), now=True)
         await c.send(type="preview", track_id="guitar")
         peak = 0.0
-        end = time.monotonic() + 2.0
-        while time.monotonic() < end:
+        end = time.perf_counter() + 2.0
+        while time.perf_counter() < end:
             peak = max(peak, c.tele.get("levels", {}).get("guitar", 0))
             await asyncio.sleep(0.03)
         check(quiet < 0.01 and peak > 0.02, "preview is heard while stopped", f"level {quiet:.3f} -> {peak:.2f}")
@@ -555,9 +556,9 @@ def main() -> int:
     proc = subprocess.Popen([sys.executable, "-m", "backend.main"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         import urllib.request
-        end = time.monotonic() + 60
+        end = time.perf_counter() + 60
         up = False
-        while time.monotonic() < end and proc.poll() is None:
+        while time.perf_counter() < end and proc.poll() is None:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1) as r:
                     up = json.loads(r.read()).get("ok", False)

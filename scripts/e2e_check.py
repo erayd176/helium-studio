@@ -4,6 +4,10 @@
     python -m scripts.e2e_check --takes    # only the take-timing matrix: hum, beatbox and singing
                                            # at 2, 4 and 8 bars, from a standstill and while playing
 
+Both run in real time, so they are made of parts that do not depend on each other, each with a
+server of its own. With 8 or more processor cores the parts run side by side (--jobs N decides
+otherwise); --part NAME runs a single one.
+
 It never touches your sessions or settings: the server it starts uses a throw-away data
 folder, a silent audio output and the browser-microphone path. A WebSocket client then
 does what the UI does: reads the catalog, builds a band, changes sounds, auditions, saves
@@ -343,7 +347,31 @@ async def run(port: int) -> None:
         a = c.actions[-1] if c.actions else {}
         check(a.get("status") == "done" and any("vibraphone" in t for t in c.song["tracks"].values().__iter__().__next__().keys()) or
               any(t["patch"]["preset"] == "vibraphone" for t in c.song["tracks"].values()), "typed command works in the keyless fallback", a.get("reply", ""))
+        cpu = c.tele.get("cpu", 0)
+        check_speed(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})", str(c.tele.get("underruns", 0)))
+        await c.stop()
+
+    print("\n== a second browser joins ==")
+    async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=8 * 1024 * 1024) as ws:
+        hello = json.loads(await ws.recv())
+        state = json.loads(await ws.recv())
+        check(len(hello.get("actions") or []) >= 1 and len((hello.get("history") or {}).get("entries") or []) >= 15,
+              "it gets the command feed and the history at once", f"{len(hello['actions'])} commands, {len(hello['history']['entries'])} history steps")
+        check(len(state["song"]["tracks"]) >= 8, "and the full session")
+
+
+async def run_top(port: int) -> None:
+    import websockets
+    async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=8 * 1024 * 1024) as ws:
+        c = Client(ws)
+        await c.start()
         print("\n== takes start at the top of the loop ==")
+        await c.tool("set_session", dict(bpm=100, key="A", mode="minor", playing=True,
+                                         progression=[{"chord": "Am"}, {"chord": "F"}, {"chord": "C"}, {"chord": "G"}]))
+        await c.tool("generate_groove_track", dict(new=True, engine="drum_synth", preset="live_drums"))
+        await c.tool("generate_groove_track", dict(new=True, engine="struck", preset="grand_piano"))
+        await c.send(type="setting", key="latency_ms", value=0)          # the simulated microphone has no acoustic delay
+        await c.wait(lambda: c.tele.get("playing") and c.tele.get("pos", 0) > 2, 10, "the loop")
         await c.send(type="transport", action="stop")
         await c.wait(lambda: c.tele.get("playing") is False, 4, "stop")
         phrase = lambda beat: 57 + [0, 3, 7, 5][int(beat % 16) // 4] if (beat % 1.0) < 0.8 else None   # A C E D, a bar each
@@ -372,16 +400,8 @@ async def run(port: int) -> None:
         check_speed(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})", str(c.tele.get("underruns", 0)))
         await c.stop()
 
-    print("\n== a second browser joins ==")
-    async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=8 * 1024 * 1024) as ws:
-        hello = json.loads(await ws.recv())
-        state = json.loads(await ws.recv())
-        check(len(hello.get("actions") or []) >= 1 and len((hello.get("history") or {}).get("entries") or []) >= 15,
-              "it gets the command feed and the history at once", f"{len(hello['actions'])} commands, {len(hello['history']['entries'])} history steps")
-        check(len(state["song"]["tracks"]) >= 8, "and the full session")
 
-
-async def run_takes(port: int) -> None:
+async def run_takes(port: int, only: str) -> None:
     """Hum, beatbox and sing over an 8-bar loop. Every bar of the loop gets its own note, so
     the result shows where in the loop each take started and whether each bar landed in place."""
     import math
@@ -490,29 +510,34 @@ async def run_takes(port: int) -> None:
             rows.append((what, state, start + 1, wait_bars, detail))
             return tid
 
-        print("\n== singing ==")
-        v = await one("vocal", 8, False)
-        await one("vocal", 8, True)
-        await one("vocal", 4, True)
-        if v:
-            await one("vocal", 8, True, track_id=v)
-        print("\n== humming ==")
-        await one("hum", 8, False)
-        await one("hum", 8, True)
-        await one("hum", 2, True)
-        print("\n== beatboxing ==")
-        await one("beatbox", 8, False)
-        await one("beatbox", 8, True)
-        await one("beatbox", 4, True)
-
-        print("\n== singing as long as the loop ==")
-        await c.tool("generate_groove_track", dict(track_id="piano", length_bars=16))
+        if only == "singing":
+            print("\n== singing ==")
+            v = await one("vocal", 8, False)
+            if v:
+                await one("vocal", 8, True, track_id=v)
+        elif only == "singing-along":
+            print("\n== singing while it plays ==")
+            await one("vocal", 8, True)
+            await one("vocal", 4, True)
+        elif only == "humming":
+            print("\n== humming ==")
+            await one("hum", 8, False)
+            await one("hum", 8, True)
+            await one("hum", 2, True)
+        elif only == "beatboxing":
+            print("\n== beatboxing ==")
+            await one("beatbox", 8, False)
+            await one("beatbox", 8, True)
+            await one("beatbox", 4, True)
 
         async def script():                                 # the desktop hotkey script, against this sandbox
             tool = [sys.executable, "-m", "scripts.hotkeys"] if sys.platform == "win32" else ["bash", str(ROOT / "scripts" / "hotkeys.sh")]
             await asyncio.to_thread(subprocess.run, [*tool, "vocal", "loop"], cwd=ROOT,
                                     env=dict(os.environ, PORT=str(port)), check=False)
-        await one("vocal", 16, False, trigger=script, note=" asked for as 'the whole loop' over a 16-bar piano")
+        if only == "whole-loop":
+            print("\n== singing as long as the loop ==")
+            await c.tool("generate_groove_track", dict(track_id="piano", length_bars=16))
+            await one("vocal", 16, False, trigger=script, note=" asked for as 'the whole loop' over a 16-bar piano")
         cpu = c.tele.get("cpu", 0)
         check_speed(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})", str(c.tele.get("underruns", 0)))
         await c.stop()
@@ -546,7 +571,38 @@ async def check_local_only(port: int) -> None:
     check(refused, "a WebSocket opened by a page on another site is refused")
 
 
+PARTS = {"studio": run, "top-of-loop": run_top}
+TAKE_PARTS = ("singing", "singing-along", "humming", "beatboxing", "whole-loop")
+
+
 def main() -> int:
+    args = sys.argv[1:]
+    if "--part" in args:
+        return run_part(args[args.index("--part") + 1])
+    parts = list(TAKE_PARTS if "--takes" in args else PARTS)
+    jobs = int(args[args.index("--jobs") + 1]) if "--jobs" in args else len(parts) if (os.cpu_count() or 1) >= 8 else 1
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(name: str) -> int:
+        if jobs == 1:                                        # nothing to mix up: show it as it happens
+            return subprocess.run([sys.executable, "-m", "scripts.e2e_check", "--part", name], cwd=ROOT).returncode
+        r = subprocess.run([sys.executable, "-m", "scripts.e2e_check", "--part", name], cwd=ROOT, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONUTF8="1"))
+        print(r.stdout.decode("utf-8", "replace"), flush=True)
+        return r.returncode
+
+    with ThreadPoolExecutor(max(1, jobs)) as pool:
+        codes = list(pool.map(one, parts))
+    bad = [p for p, code in zip(parts, codes) if code]
+    print(f"\n{'END-TO-END CHECK: PASS' if not bad else 'END-TO-END CHECK: FAIL in ' + ', '.join(bad)}  ({', '.join(parts)})")
+    return 1 if bad else 0
+
+
+def run_part(name: str) -> int:
+    if name not in PARTS and name not in TAKE_PARTS:
+        print(f"no part '{name}'. Parts: {', '.join([*PARTS, *TAKE_PARTS])}")
+        return 2
+    t0 = time.perf_counter()
     port = free_port()
     data = Path(tempfile.mkdtemp(prefix="helium-e2e-"))
     env = dict(os.environ, PYTHONUTF8="1", HELIUM_DATA_DIR=str(data), PORT=str(port), HOST="127.0.0.1", AUDIO_OUTPUT_DEVICE="none",
@@ -570,9 +626,9 @@ def main() -> int:
             print((data / "server.log").read_text(encoding="utf-8", errors="replace")[-3000:])
             return 1
         time.sleep(1.0)
-        if "--takes" not in sys.argv:
+        if name == "studio":
             asyncio.run(check_local_only(port))
-        asyncio.run(run_takes(port) if "--takes" in sys.argv else run(port))
+        asyncio.run(PARTS[name](port) if name in PARTS else run_takes(port, name))
     finally:
         if sys.platform == "win32":
             proc.terminate()
@@ -592,7 +648,7 @@ def main() -> int:
             print(f"(server log kept at {data / 'server.log'})")
         else:
             shutil.rmtree(data, ignore_errors=True)
-    print(f"\n{'END-TO-END CHECK: PASS' if not FAILS else 'END-TO-END CHECK: FAIL (' + str(len(FAILS)) + '): ' + '; '.join(FAILS)}")
+    print(f"\n{name}: {'pass' if not FAILS else 'FAIL (' + str(len(FAILS)) + '): ' + '; '.join(FAILS)}  ({time.perf_counter() - t0:.0f} s)")
     return 0 if not FAILS else 1
 
 

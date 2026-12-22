@@ -18,6 +18,7 @@ import time
 
 import numpy as np
 
+from backend.audio import devices
 from backend.config import SAMPLE_RATE, settings
 
 log = logging.getLogger("helium.mic")
@@ -28,11 +29,7 @@ def list_devices() -> dict:
     out = {"inputs": [], "outputs": []}
     try:
         import sounddevice as sd
-        for i, d in enumerate(sd.query_devices()):
-            if d.get("max_input_channels", 0) > 0:
-                out["inputs"].append({"id": i, "name": d["name"]})
-            if d.get("max_output_channels", 0) > 0:
-                out["outputs"].append({"id": i, "name": d["name"]})
+        out = devices.list_devices(sd)
     except Exception as e:  # pragma: no cover
         log.warning("device query failed: %s", e)
     return out
@@ -86,11 +83,13 @@ class MicHub:
             return "browser"
         if want == "studio":
             return "studio"
+        if not sys.platform.startswith("linux"):
+            return "browser"       # browsers ask for permission; macOS just feeds a refused app silence
         return "browser" if default_input_is_bluetooth() else "studio"
 
     def alive(self) -> bool:
         """True if audio has arrived within the last half second."""
-        return (time.monotonic() - self.last_write) < 0.5
+        return (time.perf_counter() - self.last_write) < 0.5
 
     # ------------------------------------------------------------------ studio input
     def open_studio(self) -> bool:
@@ -104,12 +103,12 @@ class MicHub:
             dev = dev if dev not in ("", None) else None
             try:
                 rate = self.sr
-                stream = sd.InputStream(samplerate=rate, channels=1, dtype="float32", device=dev,
-                                        blocksize=512, callback=self._on_studio)
+                stream = devices.open_stream(sd, "input", dev, samplerate=rate, channels=1, dtype="float32",
+                                             blocksize=512, callback=self._on_studio)
             except Exception:
                 rate = int(sd.query_devices(dev, "input")["default_samplerate"])
-                stream = sd.InputStream(samplerate=rate, channels=1, dtype="float32", device=dev,
-                                        blocksize=512, callback=self._on_studio)
+                stream = devices.open_stream(sd, "input", dev, samplerate=rate, channels=1, dtype="float32",
+                                             blocksize=512, callback=self._on_studio)
             self._stream_sr = rate
             stream.start()
             self._stream = stream
@@ -155,7 +154,7 @@ class MicHub:
             return
         if not np.isfinite(x).all():
             x = np.nan_to_num(x)
-        now = time.monotonic()
+        now = time.perf_counter()
         with self._lock:
             if source != self.last_source or now - self.last_write > 1.0:
                 self._offsets.clear()                  # new stream: forget the old alignment

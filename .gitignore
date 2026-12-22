@@ -11,7 +11,11 @@ data/
 assets/soundfonts/*.sf2
 assets/soundfonts/*.sf3
 
+# FluidSynth for Windows (scripts/fetch_fluidsynth.py)
+assets/bin/
+
 # Python
+.uv/
 .venv/
 venv/
 __pycache__/

@@ -1,4 +1,6 @@
 # Helium Studio backend (Python 3.11+)
+# requirements.lock pins the exact versions the checks pass with; the launchers install those. Update it with:
+#   uv pip compile backend/requirements.txt --universal --python-version 3.11 --no-annotate --no-header -U -o backend/requirements.lock
 # System packages on Debian/Ubuntu: libportaudio2 libfluidsynth3 (optional: a .sf2 SoundFont)
 fastapi>=0.168
 uvicorn[standard]>=0.58

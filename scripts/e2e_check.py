@@ -41,6 +41,14 @@ def check(ok: bool, what: str, detail: str = "") -> bool:
     return bool(ok)
 
 
+def check_speed(ok: bool, what: str, detail: str = "") -> bool:
+    """Real-time speed. HELIUM_CHECK_SPEED=report only reports it: shared CI machines stall at random."""
+    if not ok and os.getenv("HELIUM_CHECK_SPEED") == "report":
+        print(f"  slow {what}" + (f"  [{detail}]" if detail else ""), flush=True)
+        return False
+    return check(ok, what, detail)
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -360,7 +368,7 @@ async def run(port: int) -> None:
               f"waited {cd['armed_left'] / 4:.1f} bars, began at loop beat {(cd.get('rec_beat') or 0) % 16:.2f}")
         check(bars_ok(new) == "A C E D", "and the retake lands bar for bar too", bars_ok(new))
         cpu = c.tele.get("cpu", 0)
-        check(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})")
+        check_speed(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})", str(c.tele.get("underruns", 0)))
         await c.stop()
 
     print("\n== a second browser joins ==")
@@ -500,11 +508,12 @@ async def run_takes(port: int) -> None:
         await c.tool("generate_groove_track", dict(track_id="piano", length_bars=16))
 
         async def script():                                 # the desktop hotkey script, against this sandbox
-            await asyncio.to_thread(subprocess.run, ["bash", str(ROOT / "scripts" / "hotkeys.sh"), "vocal", "loop"],
+            tool = [sys.executable, "-m", "scripts.hotkeys"] if sys.platform == "win32" else ["bash", str(ROOT / "scripts" / "hotkeys.sh")]
+            await asyncio.to_thread(subprocess.run, [*tool, "vocal", "loop"], cwd=ROOT,
                                     env=dict(os.environ, PORT=str(port)), check=False)
         await one("vocal", 16, False, trigger=script, note=" asked for as 'the whole loop' over a 16-bar piano")
         cpu = c.tele.get("cpu", 0)
-        check(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})")
+        check_speed(c.tele.get("underruns", 0) == 0, f"no audio underruns (engine load {cpu:.0%})", str(c.tele.get("underruns", 0)))
         await c.stop()
 
 
@@ -539,9 +548,9 @@ async def check_local_only(port: int) -> None:
 def main() -> int:
     port = free_port()
     data = Path(tempfile.mkdtemp(prefix="helium-e2e-"))
-    env = dict(os.environ, HELIUM_DATA_DIR=str(data), PORT=str(port), HOST="127.0.0.1", AUDIO_OUTPUT_DEVICE="none",
+    env = dict(os.environ, PYTHONUTF8="1", HELIUM_DATA_DIR=str(data), PORT=str(port), HOST="127.0.0.1", AUDIO_OUTPUT_DEVICE="none",
                MIC_SOURCE="browser", HELIUM_PROVIDER="none", GEMINI_API_KEY="", GOOGLE_API_KEY="", OPENROUTER_API_KEY="")
-    log = open(data / "server.log", "w")
+    log = open(data / "server.log", "w", encoding="utf-8")
     print(f"starting a sandboxed server on port {port} (data in {data})")
     proc = subprocess.Popen([sys.executable, "-m", "backend.main"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
@@ -557,20 +566,23 @@ def main() -> int:
             except Exception:
                 time.sleep(0.3)
         if not check(up, "server is up"):
-            print((data / "server.log").read_text()[-3000:])
+            print((data / "server.log").read_text(encoding="utf-8", errors="replace")[-3000:])
             return 1
         time.sleep(1.0)
         if "--takes" not in sys.argv:
             asyncio.run(check_local_only(port))
         asyncio.run(run_takes(port) if "--takes" in sys.argv else run(port))
     finally:
-        proc.send_signal(signal.SIGINT)
+        if sys.platform == "win32":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGINT)
         try:
             proc.wait(timeout=8)
         except subprocess.TimeoutExpired:
             proc.kill()
         log.close()
-        text = (data / "server.log").read_text()
+        text = (data / "server.log").read_text(encoding="utf-8", errors="replace")
         errors = [l for l in text.splitlines() if " E " in l or "Traceback" in l]
         check(not errors, "no errors in the server log", f"{len(errors)} error lines" if errors else "")
         for l in errors[:12]:

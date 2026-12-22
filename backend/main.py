@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -20,6 +21,11 @@ from backend.studio import VERSION, Studio
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname).1s %(name)s: %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("helium.server")
+
+# Windows takes these from the registry, where other programs may have changed them, and a browser
+# does not run a script that is served as plain text.
+for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(_type, _ext)
 
 studio = Studio()
 clients: dict[WebSocket, asyncio.Queue] = {}

@@ -153,6 +153,6 @@ def export_session(song: SongState, fmt: str = "all", name: str | None = None) -
         p = folder / f"{base}.session.json"
         data = song.model_dump()
         data["playing"] = False
-        p.write_text(json.dumps(data, indent=1))
+        p.write_text(json.dumps(data, indent=1), encoding="utf-8")
         add(p, "session")
     return files

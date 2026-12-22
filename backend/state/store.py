@@ -169,7 +169,7 @@ class StateStore:
             data = self._song.model_dump()
         data["playing"] = False
         self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / f"{name}.json").write_text(json.dumps(data, indent=1))
+        (self.dir / f"{name}.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
         return name
 
     def load(self, name: str) -> bool:
@@ -177,7 +177,7 @@ class StateStore:
         if not path.is_file():
             return False
         try:
-            song = SongState.model_validate_json(path.read_text())
+            song = SongState.model_validate_json(path.read_text(encoding="utf-8"))
         except Exception as e:
             log.warning("could not load session %s: %s", name, e)
             return False
@@ -193,7 +193,7 @@ class StateStore:
         if not path.is_file():
             return False
         try:
-            song = SongState.model_validate_json(path.read_text())
+            song = SongState.model_validate_json(path.read_text(encoding="utf-8"))
         except Exception:
             return False
         song.playing = False
@@ -220,6 +220,6 @@ class StateStore:
                 data = self._song.model_dump()
             data["playing"] = False
             self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / f"{AUTOSAVE}.json").write_text(json.dumps(data))
+            (self.dir / f"{AUTOSAVE}.json").write_text(json.dumps(data), encoding="utf-8")
         except Exception:  # pragma: no cover
             log.exception("autosave failed")

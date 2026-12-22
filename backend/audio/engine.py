@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from backend.audio import devices
 from backend.audio.dsp import F32, pan_gains
 from backend.audio.fx_rack import MasterBus, TrackFX, click_sound
 from backend.audio.instruments import NOTE_OFF, NOTE_ON, Instrument, build_instrument, structural_sig
@@ -231,7 +232,7 @@ class AudioEngine:
         self._primed = False
         self._cb_left: np.ndarray | None = None
         self._cb_timeline = 0
-        self._cb_time = time.monotonic()
+        self._cb_time = time.perf_counter()
 
         edges = np.geomspace(40.0, 16000.0, N_BANDS + 1)
         bins = np.clip((edges / (self.sr / self.n)).astype(int), 1, self.n // 2)
@@ -273,9 +274,9 @@ class AudioEngine:
                 raise RuntimeError("audio output switched off (AUDIO_OUTPUT_DEVICE=none)")
             if isinstance(dev, str) and dev.strip().lstrip("-").isdigit():
                 dev = int(dev)
-            self._stream = sd.OutputStream(
+            self._stream = devices.open_stream(
+                sd, "output", dev if dev not in ("", None) else None,
                 samplerate=self.sr, blocksize=self.n, channels=2, dtype="float32",
-                device=dev if dev not in ("", None) else None,
                 latency=settings.get("output_latency") or "low", callback=self._callback,
             )
             self._stream.start()
@@ -326,7 +327,7 @@ class AudioEngine:
                         self.underruns += 1
                     return
                 self._cb_timeline = t
-                self._cb_time = time.monotonic()
+                self._cb_time = time.perf_counter()
                 self._primed = True
             k = min(frames - filled, left.shape[0])
             outdata[filled:filled + k] = left[:k]
@@ -335,26 +336,27 @@ class AudioEngine:
 
     def _null_sink(self) -> None:
         period = self.n / self.sr
-        nxt = time.monotonic()
+        nxt = time.perf_counter()
         while self._running and self._stream is None:
             try:
                 _, t = self._q.get(timeout=0.2)
                 self._cb_timeline = t
-                self._cb_time = time.monotonic()
+                self._cb_time = time.perf_counter()
             except queue.Empty:
                 continue
             nxt += period
-            delay = nxt - time.monotonic()
+            delay = nxt - time.perf_counter()
             if delay > 0:
                 time.sleep(delay)
             elif delay < -0.5:
-                nxt = time.monotonic()
+                nxt = time.perf_counter()
 
     def device_timeline_now(self) -> float:
-        """Timeline sample currently being handed to the sound card (for mic alignment)."""
+        """Timeline sample currently being handed to the sound card (for mic alignment).
+        perf_counter, not monotonic: before Python 3.13 the latter ticks in 15 ms steps on Windows."""
         if self.offline:
             return float(self.timeline)
-        return self._cb_timeline + (time.monotonic() - self._cb_time) * self.sr
+        return self._cb_timeline + (time.perf_counter() - self._cb_time) * self.sr
 
     def _render_loop(self) -> None:
         while self._running:

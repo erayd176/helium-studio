@@ -150,7 +150,7 @@ class Settings:
         self._data = dict(self.DEFAULTS)
         if path.is_file():
             try:
-                self._data.update(json.loads(path.read_text()))
+                self._data.update(json.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError):
                 pass
 
@@ -163,7 +163,7 @@ class Settings:
             self._data[key] = value
             try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
-                self._path.write_text(json.dumps(self._data, indent=2))
+                self._path.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
             except OSError:
                 pass
 

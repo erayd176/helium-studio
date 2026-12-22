@@ -117,7 +117,7 @@ def main():
 
     for engine, name, kind, peak, m, trim in rows:
         print(f"{engine:11s} {name:20s} {kind:7s} peak {peak:5.2f}  metric {m:5.3f}  -> trim {trim:5.2f}")
-    OUT.write_text(json.dumps(trims, indent=1, sort_keys=True))
+    OUT.write_text(json.dumps(trims, indent=1, sort_keys=True), encoding="utf-8")
     print(f"\nwrote {OUT}")
 
 

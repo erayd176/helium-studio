@@ -9,15 +9,17 @@ instance so it keeps its own FX chain and stem.
 from __future__ import annotations
 
 import difflib
+import os
 import re
 import struct
+import sys
 import threading
 from pathlib import Path
 
 import numpy as np
 
 from backend.audio.instruments.base import F32, Instrument
-from backend.config import SAMPLE_RATE, SOUNDFONT_DIR, find_soundfont
+from backend.config import ASSETS_DIR, SAMPLE_RATE, SOUNDFONT_DIR, find_soundfont
 
 GM_NAMES = [
     "acoustic_grand_piano", "bright_acoustic_piano", "electric_grand_piano", "honky_tonk_piano",
@@ -222,11 +224,22 @@ _fluidsynth = None
 _checked = False
 
 
+def _find_library() -> None:
+    """Help pyfluidsynth find FluidSynth where the system does not look by itself."""
+    if sys.platform == "win32":                      # put there by scripts/fetch_fluidsynth.py
+        folder = ASSETS_DIR / "bin" / "fluidsynth"
+        if folder.is_dir():
+            os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"
+    elif sys.platform == "darwin" and Path("/opt/homebrew/lib/libfluidsynth.dylib").exists():
+        os.environ.setdefault("HOMEBREW_PREFIX", "/opt/homebrew")
+
+
 def _module():
     global _fluidsynth, _checked
     if not _checked:
         _checked = True
         try:
+            _find_library()
             import fluidsynth  # type: ignore
             _fluidsynth = fluidsynth
         except Exception:  # missing library / shared object

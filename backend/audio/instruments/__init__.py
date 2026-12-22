@@ -527,7 +527,7 @@ def default_mix(role: str) -> dict:
 
 # ------------------------------------------------------------------ building
 try:
-    _TRIMS: dict[str, float] = json.loads((Path(__file__).parent / "trims.json").read_text())
+    _TRIMS: dict[str, float] = json.loads((Path(__file__).parent / "trims.json").read_text(encoding="utf-8"))
 except (OSError, ValueError):
     _TRIMS = {}
 

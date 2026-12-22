@@ -101,7 +101,7 @@ def save_voice_sample(sample: dict, path: Path, sr: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(str(path), sample["audio"], sr, subtype="FLOAT")
     path.with_suffix(".json").write_text(json.dumps(
-        {"root": sample["root"], "loop_start": sample["loop_start"], "loop_end": sample["loop_end"]}))
+        {"root": sample["root"], "loop_start": sample["loop_start"], "loop_end": sample["loop_end"]}), encoding="utf-8")
 
 
 def load_voice_sample(path: str | Path, root: float | None = None) -> dict | None:
@@ -114,7 +114,7 @@ def load_voice_sample(path: str | Path, root: float | None = None) -> dict | Non
         meta = {}
         side = path.with_suffix(".json")
         if side.exists():
-            meta = json.loads(side.read_text())
+            meta = json.loads(side.read_text(encoding="utf-8"))
         n = len(audio)
         return {"audio": audio, "root": float(meta.get("root") or root or 60.0),
                 "loop_start": int(meta.get("loop_start") or n // 2), "loop_end": int(meta.get("loop_end") or n - 2)}

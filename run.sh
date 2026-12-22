@@ -9,20 +9,43 @@
 #   HELIUM_NO_FETCH=1 ./run.sh      do not download the sampled instruments
 #   PORT=8010 ./run.sh              another port
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"      # macOS before 12.3 has no readlink -f
+MAC=""; [ "$(uname -s)" = Darwin ] && MAC=1
 
 if [ ! -x .venv/bin/python ]; then
+  if [ -n "$MAC" ]; then
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
+      echo "Helium Studio needs a Mac with Apple Silicon (M1 or newer): Numba no longer supports Intel Macs." >&2
+      exit 1
+    fi
+    if ! command -v uv >/dev/null; then              # into this folder only; it brings the right Python
+      export UV_INSTALL_DIR="$PWD/.uv" UV_NO_MODIFY_PATH=1
+      [ -x .uv/uv ] || curl -LsSf https://astral.sh/uv/install.sh | sh
+      PATH="$UV_INSTALL_DIR:$PATH"
+    fi
+    export UV_PYTHON_PREFERENCE=only-managed
+  fi
   echo "Setting up the Python environment (one time, a few minutes)…"
+  # an interrupted setup must not look finished at the next start
+  [ -e .venv ] || trap 'rm -rf .venv; echo "The setup did not finish. Start again to retry." >&2' EXIT
   if command -v uv >/dev/null; then
     uv venv --python 3.11 .venv
-    uv pip install --python .venv/bin/python -r backend/requirements.txt
+    uv pip install --python .venv/bin/python -r backend/requirements.lock
   elif command -v python3 >/dev/null && python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
     python3 -m venv .venv
     .venv/bin/pip install --upgrade pip
-    .venv/bin/pip install -r backend/requirements.txt
+    .venv/bin/pip install -r backend/requirements.lock
   else
     echo "Python 3.11 or newer is needed. Install it, or install uv (https://docs.astral.sh/uv/), which fetches it for you." >&2
     exit 1
+  fi
+  trap - EXIT
+  if [ -n "$MAC" ] && [ ! -e /opt/homebrew/lib/libfluidsynth.dylib ]; then
+    BREW="$(command -v brew || echo /opt/homebrew/bin/brew)"
+    if [ -x "$BREW" ]; then
+      echo "Installing FluidSynth with Homebrew, for the sampled instruments (one time)…"
+      "$BREW" install fluid-synth || true
+    fi
   fi
   # The two system libraries pip cannot bring along. The studio starts without them, with less.
   .venv/bin/python - <<'PY' || true
@@ -30,12 +53,12 @@ try:
     import sounddevice  # noqa: F401
 except Exception:
     print("\nNote: PortAudio was not found, so there will be no sound output."
-          "\n      Debian/Ubuntu: sudo apt install libportaudio2      macOS: brew install portaudio\n")
-try:
-    import fluidsynth  # noqa: F401
-except Exception:
+          "\n      Debian/Ubuntu: sudo apt install libportaudio2\n")
+from backend.audio.instruments import sf2_engine
+if sf2_engine._module() is None:
     print("\nNote: FluidSynth was not found, so the sampled instruments are off (the synthesised ones work)."
-          "\n      Debian/Ubuntu: sudo apt install libfluidsynth3     macOS: brew install fluid-synth\n")
+          "\n      Debian/Ubuntu: sudo apt install libfluidsynth3"
+          "\n      macOS: install Homebrew (https://brew.sh), then: brew install fluid-synth\n")
 PY
 fi
 
@@ -67,7 +90,12 @@ URL="http://${HOST:-127.0.0.1}:${PORT:-8000}"
 if [ -z "${HELIUM_NO_BROWSER:-}" ]; then
   OPENER="$(command -v xdg-open || command -v open || true)"
   if [ -n "$OPENER" ]; then
-    (sleep 3; "$OPENER" "$URL" >/dev/null 2>&1 || true) &
+    if [ -n "$MAC" ]; then                           # the first start compiles the audio code, so wait for it
+      (for _ in $(seq 180); do curl -fs -m 2 "$URL/api/health" >/dev/null 2>&1 && break; sleep 1; done
+       "$OPENER" "$URL" >/dev/null 2>&1 || true) &
+    else
+      (sleep 3; "$OPENER" "$URL" >/dev/null 2>&1 || true) &
+    fi
   fi
 fi
 exec .venv/bin/python -m backend.main

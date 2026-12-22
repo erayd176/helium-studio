@@ -5,6 +5,7 @@ track with `midi_out=True` mirrors its notes to the port while still sounding in
 """
 from __future__ import annotations
 
+import sys
 import threading
 
 import numpy as np
@@ -20,8 +21,20 @@ _lock = threading.Lock()
 _tried = False
 
 
+def _open_loopback(mido):
+    """Windows programs cannot create MIDI ports, so use one made with loopMIDI (or any port named
+    after Helium). Never just the first port: that is Windows' built-in synth, which would play along."""
+    global _port_error
+    for name in mido.get_output_names():
+        if "loopmidi" in name.lower() or "helium" in name.lower():
+            return mido.open_output(name)
+    _port_error = "create one with loopMIDI (free, tobias-erichsen.de), then restart Helium Studio"
+    return None
+
+
 def get_port():
-    """Open (once) a virtual MIDI output; falls back to the first hardware/loopback port."""
+    """Open (once) a virtual MIDI output; falls back to the first hardware/loopback port.
+    On Windows, a loopMIDI port."""
     global _port, _port_error, _tried
     with _lock:
         if _tried:
@@ -33,6 +46,9 @@ def get_port():
             _port_error = f"mido unavailable: {e}"
             return None
         try:
+            if sys.platform == "win32":
+                _port = _open_loopback(mido)
+                return _port
             _port = mido.open_output(PORT_NAME, virtual=True)
         except Exception as e:
             try:

@@ -352,7 +352,8 @@ class OpenRouter:
     def _send(self, thinking: str) -> tuple[list, str]:
         body = {"model": config.OPENROUTER_MODEL,
                 "messages": [{"role": "system", "content": self.agent.system}] + self.messages,
-                "tools": self._tools, "reasoning": {"effort": thinking}, "usage": {"include": True}}
+                "tools": self._tools, "reasoning": {"effort": thinking}, "usage": {"include": True},
+                "max_tokens": config.HELIUM_MAX_TOKENS}
         data = self._post(body)
         choice = (data.get("choices") or [{}])[0]
         if isinstance(choice.get("error"), dict):

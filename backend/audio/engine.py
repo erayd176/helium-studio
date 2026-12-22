@@ -576,9 +576,11 @@ class AudioEngine:
                     rt.notes_off(hard=True)
                     rt.dying.append([rt.instrument, int(self.sr * 4)])
                 rt.instrument = e.inst
+                rt.sched.chase = True            # a chord held across this bar line goes on in the new sound
             if rt.clip is not e.clip:
                 rt.notes_off()
                 rt.clip = e.clip
+                rt.sched.chase = True
             if e.fx is not None:
                 rt.fx.configure(e.fx, plan.bpm)
             rt.role = e.role

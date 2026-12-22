@@ -51,6 +51,9 @@ HELIUM_MODEL = os.getenv("HELIUM_MODEL", "gemini-helium")
 HELIUM_THINKING = os.getenv("HELIUM_THINKING", "low")          # creative composing
 HELIUM_THINKING_FAST = os.getenv("HELIUM_THINKING_FAST", "minimal")  # mix / mute edits
 HELIUM_TIMEOUT_S = float(os.getenv("HELIUM_TIMEOUT_S", "45"))
+# OpenRouter holds back credit for the longest possible reply. Without a limit that is 65,536
+# tokens, and keys with little credit are refused. A command needs a few hundred.
+HELIUM_MAX_TOKENS = int(os.getenv("HELIUM_MAX_TOKENS", "16000"))
 VOICE_CONVERSION_WEBHOOK = os.getenv("VOICE_CONVERSION_WEBHOOK", "")
 VOICE_CONVERSION_API_KEY = os.getenv("VOICE_CONVERSION_API_KEY", "")
 

@@ -199,6 +199,19 @@ def main() -> int:
     audio = rig.render(4)
     check(np.isfinite(audio).all() and np.abs(audio).max() <= 1.0, "renders with every change applied", f"peak {np.abs(audio).max():.2f}")
 
+    print("\n== changes in the middle of a held chord ==")
+    from backend.audio.instruments import NOTE_ON
+    from backend.audio.sequencer import NoteScheduler, compile_clip
+    from backend.state.models import NoteEvent
+    clip = compile_clip([NoteEvent(beat=0, duration=8, pitch=62, velocity=90), NoteEvent(beat=8, duration=4, pitch=65, velocity=90)], 4, 0.0)
+    def ons(beat, chase):
+        s = NoteScheduler(chase=chase)
+        return [p for _, k, p, _ in s.events(clip, beat, beat + 0.02, 20000.0, 400) if k == NOTE_ON], s
+    check(ons(4.0, True)[0] == [62] and ons(4.0, False)[0] == [], "a new sound picks up the chord that is being held")
+    check(ons(8.0, True)[0] == [65] and ons(12.0, True)[0] == [], "notes that are over, or start on the bar, are not doubled")
+    s = ons(4.0, True)[1]
+    check([p for _, k, p, _ in s.events(clip, 7.99, 8.01, 20000.0, 400) if k != NOTE_ON] == [62], "and it ends where the chord ends")
+
     print("\n== hummed lines: each take its own slot, kept for re-reading ==")
     bpm = rig.song.bpm
     r = rig.tool("record_hummed_melody", bars=2)

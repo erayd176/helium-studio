@@ -18,6 +18,7 @@ from backend.config import BEATS_PER_BAR, SAMPLE_RATE
 
 _EPS = 1e-9          # window bias so notes sitting exactly on a block edge are never dropped
 _MIN_GATE = 0.02     # beats
+_MIN_CHASE = 0.5     # beats a held note must have left to be picked up mid-way
 
 
 def swing_warp(beat: float, swing: float) -> float:
@@ -77,6 +78,7 @@ class NoteScheduler:
     heap: list = field(default_factory=list)
     token: dict = field(default_factory=dict)
     _n: int = 0
+    chase: bool = False      # pick up notes that are already being held (after a swap mid-chord)
 
     def events(self, clip: Clip | None, b0: float, b1: float, spb: float, n: int) -> list:
         """Events for beat window [b0, b1) rendered as n frames -> [(offset, kind, pitch, vel)]."""
@@ -99,6 +101,18 @@ class NoteScheduler:
             if hi > loop:
                 spans.append((0.0, hi - loop, (k + 1) * loop))
             on = clip.on
+            if self.chase:
+                for base, at in ((k * loop, lo), ((k - 1) * loop, lo + loop)):
+                    if base < 0:
+                        continue                          # nothing was held before the first pass
+                    for i in np.flatnonzero((on < at) & (on + clip.dur > at + _MIN_CHASE)):
+                        pitch = int(clip.pitch[i])
+                        if pitch in token:
+                            continue
+                        ev.append((0, NOTE_ON, pitch, int(clip.vel[i])))
+                        self._n += 1
+                        token[pitch] = self._n
+                        heapq.heappush(heap, (base + float(on[i] + clip.dur[i]), pitch, self._n))
             for a, b, base in spans:
                 i0 = int(np.searchsorted(on, a, "left"))
                 i1 = int(np.searchsorted(on, b, "left"))
@@ -113,6 +127,7 @@ class NoteScheduler:
                     self._n += 1
                     token[pitch] = self._n
                     heapq.heappush(heap, (t_on + float(clip.dur[i]), pitch, self._n))
+        self.chase = False
         if len(ev) > 1:
             ev.sort(key=lambda e: (e[0], e[1]))           # at equal offsets: offs before ons
         return ev

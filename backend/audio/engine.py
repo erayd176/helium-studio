@@ -348,7 +348,9 @@ class AudioEngine:
             delay = nxt - time.perf_counter()
             if delay > 0:
                 time.sleep(delay)
-            elif delay < -0.5:
+            elif delay < -2 * period:
+                # after a stall carry on from here, as a sound card does: rushing to catch up
+                # would misplace the microphone audio of the next few seconds
                 nxt = time.perf_counter()
 
     def device_timeline_now(self) -> float:

@@ -26,7 +26,15 @@ export function stripNumber(n: number): Track | undefined {
   return [...band, ...hummed, ...voice][n - 1];
 }
 
+/** What was just sent and may not have come back yet, so that a quick double press counts twice. */
+const sent = new Map<string, { value: boolean; at: number }>();
+
 export function toggleStrip(n: number, what: "mute" | "solo"): void {
   const t = stripNumber(n);
-  if (t) send({ type: "mix", track_id: t.id, ...(what === "mute" ? { muted: !t.muted } : { solo: !t.solo }) });
+  if (!t) return;
+  const now = performance.now();
+  const last = sent.get(`${what}:${t.id}`);
+  const was = last && now - last.at < 400 ? last.value : what === "mute" ? t.muted : t.solo;
+  sent.set(`${what}:${t.id}`, { value: !was, at: now });
+  send({ type: "mix", track_id: t.id, ...(what === "mute" ? { muted: !was } : { solo: !was }) });
 }

@@ -99,7 +99,7 @@ function useStudioKeys(send: ReturnType<typeof useStudioWS>["send"]) {
         tap();
       } else if (e.key.toLowerCase() === "c") {
         const on = !getState().config?.metronome;
-        send({ type: "setting", key: "metronome", value: on });
+        send({ type: "hotkey", action: "metronome" }); // the studio flips it: a quick double press counts twice
         toast("info", on ? "Metronome on. It stays out of live recordings, C turns it off." : "Metronome off.");
       } else if (e.key === "?") {
         e.preventDefault();

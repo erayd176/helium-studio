@@ -1176,6 +1176,9 @@ export class MockLink implements Link {
           const fallback = msg.action === "vocal" ? 4 : 2;
           const bars = msg.bars === "loop" ? (msg.action === "vocal" && loopBars(this.song, msg.track_id)) || fallback : (msg.bars ?? fallback);
           this.startTake(msg.action, bars, msg.track_id);
+        } else if (msg.action === "metronome") {
+          this.config = { ...this.config, metronome: !this.config.metronome };
+          this.emit({ type: "config", config: this.config });
         } else if (msg.action === "record") {
           if (this.recordingFrom === null) this.recordingFrom = Math.floor(this.pos / 4) + 1;
           else {

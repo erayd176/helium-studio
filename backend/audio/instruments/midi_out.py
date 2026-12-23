@@ -26,7 +26,7 @@ def _open_loopback(mido):
     """Windows programs cannot create MIDI ports, so use one made with loopMIDI (or any port named
     after Helium). Never just the first port: that is Windows' built-in synth, which would play along."""
     global _port_error
-    for name in mido.get_output_names():
+    for name in filter(None, mido.get_output_names()):
         if "loopmidi" in name.lower() or "helium" in name.lower():
             return mido.open_output(name)
     _port_error = "create one with loopMIDI (free, tobias-erichsen.de), then restart Helium Studio"
@@ -56,7 +56,7 @@ def get_port():
             _port = mido.open_output(PORT_NAME, virtual=True)
         except Exception as e:
             try:
-                names = mido.get_output_names()
+                names = [n for n in mido.get_output_names() if n]
                 _port = mido.open_output(names[0]) if names else None
                 if _port is None:
                     _port_error = f"no MIDI outputs ({e})"

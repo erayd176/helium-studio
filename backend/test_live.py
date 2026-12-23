@@ -147,6 +147,31 @@ def edits() -> None:
     check(t.gain == 1.5 and (t.notes[0].beat, t.notes[0].pitch, t.notes[0].velocity) == (0.0, 127, 1), "values out of range are still caught")
 
 
+    print("  -- right after a start, while the drum kits are being built")
+    import threading
+
+    from backend.audio.instruments import drum_synth as ds
+    names = list(dict.fromkeys(ds.PRESETS[p].get("kit", p) for p in ds.PRESETS))[-2:]
+    kits, build, gate, begun = {n: ds._KITS.pop(n, None) for n in names}, ds._build_kit, threading.Event(), threading.Event()
+
+    def slow(name: str) -> dict:
+        if name == names[0]:
+            begun.set()
+            gate.wait(4)
+        return kits[name] or build(name)
+    ds._build_kit = slow
+    busy = threading.Thread(target=ds.get_kit, args=(names[0],))
+    busy.start()
+    begun.wait(4)
+    t0 = time.time()
+    ds.get_kit(names[1])
+    took = time.time() - t0
+    gate.set()
+    busy.join()
+    ds._build_kit = build
+    check(took < 2, "a sound that is needed now does not queue behind the ones being prepared", f"{took:.2f} s")
+
+
 def scenes() -> None:
     np = __import__("numpy")
     r = Rig()
@@ -781,6 +806,13 @@ def midi() -> None:
     st.midi_command("arm", "bass")
     check(st.armed == "bass", "another track can be armed")
     st.midi_command("arm", "keys")
+    seen: list[float] = []
+    fader = r.eng._fader
+    r.eng._fader = lambda *a: (seen.append(st.audible_beat()), fader(*a))[1]
+    before = st.audible_beat()
+    r.blocks(1)
+    r.eng._fader = fader
+    check(bool(seen) and set(seen) == {before} and st.audible_beat() > before, "the beat others are told does not run ahead inside a block", f"{before:.3f} {sorted(set(seen))}")
     st.played.clear()
     tune = {32.0: 60, 33.0: 64, 34.52: 67, 36.0: 72, 39.98: 60}                              # the last one a hair before the loop comes round
     for beat, pitch in tune.items():
@@ -817,6 +849,14 @@ def midi() -> None:
         time.sleep(0.02)
     m.scan()
     check(bool(asked), "and used as soon as the service answers", f"{time.time() - t0:.1f} s later")
+    mido.get_input_names = lambda: [None]                    # a Mac lists a box like this while it is being pulled out
+    try:
+        m.scan()
+        passed = True
+    except Exception as e:
+        passed = False
+        print(f"  --   {type(e).__name__}: {e}")
+    check(passed, "a port that has lost its name is passed over")
     midi_system.ready, mido.get_input_names, midi_out._tried = real, get_names, tried
 
     if sys.platform.startswith("linux") or sys.platform == "darwin":

@@ -401,8 +401,9 @@ class Studio:
         tr = eng.transport
         if not tr.playing:
             return 0.0
-        lag = max(0.0, eng.timeline - eng.device_timeline_now()) + eng.output_latency() * eng.sr
-        return max(0.0, tr.beat - lag / tr.spb)
+        rendered, beat = eng.clock
+        lag = max(0.0, rendered - eng.device_timeline_now()) + eng.output_latency() * eng.sr
+        return max(0.0, beat - lag / tr.spb)
 
     def telemetry(self) -> dict:
         eng = self.engine

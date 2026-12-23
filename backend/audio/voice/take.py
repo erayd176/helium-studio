@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from backend.ai.music_theory import midi_to_name
-from backend.audio.voice import analysis
+from backend.audio.voice import analysis, bleed
 from backend.audio.voice.analysis import FRAME_S, Note, Voice
 from backend.config import BEATS_PER_BAR
 
@@ -43,6 +43,7 @@ class Take:
     beat0: float | None                    # the loop's beat at the first sample; None: the loop stood still
     loop_bars: int                         # of what was playing (0: nothing)
     voice: Voice
+    heard: np.ndarray                      # the same without the loop from the speakers: for reading notes
     path: str = ""                         # the recording on disk
     words: str = ""                        # what the model heard
 
@@ -72,7 +73,7 @@ class Take:
     @property
     def first(self) -> float:
         """Where the voice comes in, in seconds."""
-        if self.voice.notes:
+        if self.voice.notes and self.voice.kind != "percussive":           # in a beat, a pitch is the exception
             return self.voice.notes[0].start
         return self.voice.segments[0][0] if self.voice.segments else 0.0
 
@@ -179,8 +180,9 @@ def hints(take: Take) -> str:
     return " ".join(f"{i * FRAME_S:.2f}:{p.midi[i]:.1f}" for i in idx[::step][:HINTS])
 
 
-def make(audio: np.ndarray, sr: int, bpm: float, start: float, ledger, song, heard, loop_bars: int) -> Take:
-    """`start`: the timeline sample at which audio[0] was performed (latency taken off already)."""
+def make(audio: np.ndarray, sr: int, bpm: float, start: float, ledger, song, heard, loop_bars: int, sent=None) -> Take:
+    """`start`: the timeline sample at which audio[0] was performed (latency taken off already).
+    `sent(start, n)`: what the studio played then."""
     at = loop_sounds(heard)
     bps = bpm / 60.0
 
@@ -192,8 +194,11 @@ def make(audio: np.ndarray, sr: int, bpm: float, start: float, ledger, song, hea
         return at(b) if b is not None else set()
 
     played = any(beat(s) is not None for s in (0.0, audio.shape[0] / sr / 2.0))
-    voice = analysis.analyse(audio, sr, sounding if played else None)
-    take = Take(audio, sr, bpm, None, loop_bars, voice)
+    voice_only, there = audio, False
+    if played and sent is not None:
+        voice_only, there = bleed.remove(audio, sent(start, audio.shape[0]), sr)
+    voice = analysis.analyse(voice_only, sr, sounding if played else None, there)
+    take = Take(audio, sr, bpm, None, loop_bars, voice, voice_only)
     ref = take.first
     b = beat(ref)
     if b is not None:                                          # taken where the voice comes in: play may have been pressed late

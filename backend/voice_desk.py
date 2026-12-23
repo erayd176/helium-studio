@@ -48,9 +48,10 @@ class VoiceDesk:
         song = st.store.song
         lag = st.latency_ms() * sr / 1000.0
         start = first + offset - lag if offset is not None else -1e18
-        t = takes.make(audio, sr, bpm, start, st.engine.ledger, song, tools.heard_tracks(song), tools.loop_bars(song))
+        t = takes.make(audio, sr, bpm, start, st.engine.ledger, song, tools.heard_tracks(song), tools.loop_bars(song),
+                       st.engine.sent)
         log.info("heard %.1f s: %s, %d notes, floor %.0f dB, voice %.0f dB%s", t.seconds, t.voice.kind, len(t.voice.notes),
-                 t.voice.level.floor_db, t.voice.level.loud_db, f", {t.voice.bleed} from the speakers" if t.voice.bleed else "")
+                 t.voice.level.floor_db, t.voice.level.loud_db, ", without the loop from the speakers" if t.heard is not t.audio else "")
         self.now = t
         if t.voice.kind in ("sung", "mixed", "percussive"):
             self.last = t
@@ -72,14 +73,15 @@ class VoiceDesk:
             return hit
 
     @staticmethod
-    def not_the_line(y: np.ndarray, sr: int, start_beat: float, bpm: float, heard: list[Track]) -> list[tuple[float, float]]:
+    def not_the_line(y: np.ndarray, sr: int, start_beat: float, bpm: float, heard: list[Track],
+                     on_speakers: bool = False) -> list[tuple[float, float]]:
         """Seconds of a hummed take in which the microphone only heard the speakers."""
         at = takes.loop_sounds(heard)
         bps = bpm / 60.0
         y = analysis.at_rate(analysis.clean(y, sr), sr)
         p = analysis.track(y, analysis.RATE)
         notes = analysis.notes_of(p, y, analysis.RATE)
-        kept, _, gone = analysis.drop_bleed(p, notes, lambda s: at(start_beat + s * bps))
+        kept, _, gone = analysis.drop_bleed(p, notes, lambda s: at(start_beat + s * bps), on_speakers)
         return [(round(x.start, 3), round(x.end, 3)) for x in notes if not any(x is k for k in kept)] if gone else []
 
     # ------------------------------------------------------------------ -> notes
@@ -113,7 +115,7 @@ class VoiceDesk:
             hi = min(hi, int((marks[0].end + 0.05) * t.sr))
             lo = max(lo, int((marks[0].start - 0.08) * t.sr))
         if hi > lo:
-            audio[lo - i0:hi - i0] = t.audio[lo:hi]
+            audio[lo - i0:hi - i0] = t.heard[lo:hi]
         skip = []
         if not drums:                                                    # talking and the speakers are not the line
             keep = [(x.start - s0, x.end - s0) for x in marks]

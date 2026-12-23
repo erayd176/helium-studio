@@ -376,7 +376,28 @@ def notes_of(p: Pitch, y: np.ndarray, sr: int, min_s: float = 0.065) -> list[Not
             level = float(db(np.percentile(p.rms[idx], 80)))
             out.append(Note(s * FRAME_S, end * FRAME_S, m, level, float(np.median(p.clarity[idx]))))
         i = nxt
-    return _tidy(out)
+    return _tidy(_arrive(p, out))
+
+
+def _arrive(p: Pitch, notes: list[Note]) -> list[Note]:
+    """People slide into a note. The slide belongs to the note it leads to: it never rests on a pitch
+    of its own, and there is no new attack where it arrives."""
+    out: list[Note] = []
+    for a in notes:
+        prev = out[-1] if out else None
+        if prev is not None and a.start - prev.end < 0.012 and prev.dur < min(0.30, 0.6 * a.dur) and 0.3 < abs(prev.midi - a.midi) < 3.2 \
+                and (len(out) < 2 or prev.start - out[-2].end > 0.03):
+            m = p.midi[int(round(prev.start / FRAME_S)):int(round(prev.end / FRAME_S))]
+            m = m[np.isfinite(m)]
+            if m.size >= 6:
+                third = max(2, m.size // 3)
+                way = (np.median(m[-third:]) - np.median(m[:third])) * np.sign(a.midi - prev.midi)
+                if way > 0.35:
+                    a.start, a.level = prev.start, max(a.level, prev.level)
+                    out[-1] = a
+                    continue
+        out.append(a)
+    return out
 
 
 def _tidy(notes: list[Note]) -> list[Note]:
@@ -490,13 +511,14 @@ def classify(p: Pitch, notes: list[Note], segments: list, hits: np.ndarray) -> t
 QUIET_ROOM_DB = -48.0
 
 
-def drop_bleed(p: Pitch, notes: list[Note], sounding) -> tuple[list[Note], np.ndarray, int]:
+def drop_bleed(p: Pitch, notes: list[Note], sounding, on_speakers: bool = False) -> tuple[list[Note], np.ndarray, int]:
     """Without headphones the microphone hears the loop as well. `sounding(seconds)` -> the pitch
     classes the loop plays at that moment. Quiet notes that match one of them are the loop's, not
     the singer's.
 
     Nothing is touched when the background is quieter than QUIET_ROOM_DB (headphones), or when the
-    voice never pauses, so there is no background to compare with.
+    voice never pauses, so there is no background to compare with. `on_speakers`: the loop is known to
+    have been in the recording and was taken out, so what is left of it is quiet and still has to go.
     -> (notes kept, mask of pitch frames to keep, how many notes went)."""
     n = len(p)
     keep = np.ones(n, dtype=bool)
@@ -508,7 +530,9 @@ def drop_bleed(p: Pitch, notes: list[Note], sounding) -> tuple[list[Note], np.nd
         return bool(pcs) and any(abs((midi - pc + 6.0) % 12.0 - 6.0) < 0.45 for pc in pcs)
 
     level = db(p.rms)
-    loud = float(np.percentile([x.level for x in notes], 80))
+    # the voice is the loudest thing in there. Not "louder than most notes": of a short hum over a busy
+    # bass line, most notes are the bass's
+    loud = max((x.level for x in notes if x.dur >= 0.12), default=max(x.level for x in notes))
     hers = np.zeros(n, dtype=bool)
     suspects = []
     for x in notes:
@@ -519,10 +543,10 @@ def drop_bleed(p: Pitch, notes: list[Note], sounding) -> tuple[list[Note], np.nd
         else:
             hers[max(0, a - 4):b + 12] = True                  # her attack and release are hers too
     back = level[~hers]
-    if back.size * FRAME_S < 0.15:
+    if back.size * FRAME_S < 0.15 and not on_speakers:
         return notes, keep, 0
-    floor = float(np.percentile(back, 60))
-    if floor < QUIET_ROOM_DB:
+    floor = float(np.percentile(back, 60)) if back.size else -120.0
+    if floor < QUIET_ROOM_DB and not on_speakers:
         return notes, keep, 0
     limit = min(max(floor, float(np.max([x.level for x in suspects], initial=-120.0)) - 3.0) + 7.0, loud - 9.0)
     gone = [x for x in suspects if x.level <= limit]
@@ -572,8 +596,9 @@ def key_of_notes(notes: list[Note]) -> tuple[str, str, float] | None:
 
 
 # ------------------------------------------------------------------ all of it
-def analyse(y: np.ndarray, sr: int, sounding=None) -> Voice:
-    """`sounding(seconds)` -> pitch classes the loop was playing then, None when it was stopped."""
+def analyse(y: np.ndarray, sr: int, sounding=None, on_speakers: bool = False) -> Voice:
+    """`sounding(seconds)` -> pitch classes the loop was playing then, None when it was stopped.
+    `on_speakers`: see drop_bleed."""
     y = clean(y, sr)
     level = level_of(y, sr)
     if level.silent:
@@ -584,7 +609,7 @@ def analyse(y: np.ndarray, sr: int, sounding=None) -> Voice:
     notes = notes_of(p, y2, RATE)
     gone = 0
     if sounding is not None:
-        notes, keep, gone = drop_bleed(p, notes, sounding)
+        notes, keep, gone = drop_bleed(p, notes, sounding, on_speakers)
         p.midi[~keep] = np.nan
     kind, sung = classify(p, notes, segments, onsets(y2, RATE))
     if not segments:

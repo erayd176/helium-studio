@@ -111,6 +111,7 @@ class Stage(Rig):
             self.st.set_setting("latency_ms", late_ms)
         self.air = np.zeros(SR * 90, dtype=np.float32)       # what is performed, by timeline sample
         self.speakers = 0.0                                  # how much of the loop the microphone hears
+        self.box: np.ndarray | None = None
         self.rng = np.random.default_rng(5)
         self.room = 10 ** (-72 / 20)
         self.stall = 0                                       # blocks the browser is behind right now
@@ -122,7 +123,11 @@ class Stage(Rig):
             t0 = self.eng.timeline
             out.append(super().blocks(1))
             if self.speakers:
-                put(self.air, out[-1].mean(axis=0) * self.speakers, t0 / SR)
+                x = out[-1].mean(axis=0) * self.speakers
+                if self.box is not None:                     # what a small speaker and a room make of it
+                    from scipy import signal
+                    x = signal.fftconvolve(np.tanh(0.5 * x / self.speakers) * 2.0 * self.speakers, self.box)
+                put(self.air, x, t0 / SR)
             idx = np.arange(t0, self.eng.timeline) - self.late
             x = np.where(idx >= 0, self.air[np.clip(idx, 0, self.air.size - 1)], 0.0)
             self._held.append((x + self.rng.standard_normal(x.size) * self.room).astype(np.float32))
@@ -397,7 +402,13 @@ def notes() -> None:
     r.sing([(9.0, 0.9, 50.1, "a", 0.0), (11.0, 0.9, 52.1, "o", 0.0), (13.0, 0.9, 53.0, "a", 0.0)], 8.0, 16.5)
     v = r.st.desk.now.voice
     pcs = [round(x.midi) for x in v.notes]
-    check(pcs == [50, 52, 53] and v.bleed >= 2, "notes of the loop from the speakers are not the singer's", f"kept {pcs}, dropped {v.bleed}")
+    check(pcs == [50, 52, 53], "notes of the loop from the speakers are not the singer's", f"kept {pcs}")
+    t = r.st.desk.now
+    from backend.audio.voice.take import loop_sounds
+    at = loop_sounds([r.song.tracks["lead"]])
+    v = analysis.analyse(t.audio, SR, lambda s: at(t.beat_of(s)))
+    pcs = [round(x.midi) for x in v.notes]
+    check(pcs == [50, 52, 53] and v.bleed >= 2, "nor when nobody knows what was played", f"kept {pcs}, dropped {v.bleed}")
     r.speakers = 0.0
     r.sing([(b, *x) for b, *x in ((25.0, 0.9, 64.0, "a", 0.0), (27.0, 0.9, 60.1, "o", 0.0), (29.0, 0.9, 57.0, "a", 0.0))], 24.0, 32.5)
     v = r.st.desk.now.voice
@@ -407,6 +418,97 @@ def notes() -> None:
 
 
 # ------------------------------------------------------------------------------ singing, talking, nothing
+def laptop() -> np.ndarray:
+    """What two small speakers and a room do to a click."""
+    from scipy import signal
+    rng = np.random.default_rng(11)
+    n = int(0.3 * SR)
+    ir = rng.standard_normal(n) * np.exp(-np.arange(n) / (0.045 * SR)) * 0.10
+    ir[0] = 1.0
+    return signal.sosfilt(signal.butter(2, [170, 9000], "bandpass", fs=SR, output="sos"), ir)
+
+
+def speakers() -> None:
+    """Humming in front of a laptop that plays the loop, and humming the way people do."""
+    from backend.audio import hum_to_midi
+    from backend.audio.voice import analysis
+    line = [(0.0, 0.9, 57.1, "o", 0.0), (1.0, 0.45, 60.2, "o", 0.0), (1.5, 0.45, 59.9, "a", 0.0), (2.0, 0.9, 64.1, "o", 0.0),
+            (3.5, 0.45, 62.1, "a", 0.0), (4.0, 1.7, 60.1, "o", 0.0), (6.0, 0.9, 59.2, "a", 0.0)]
+    want = [(b, round(m) % 12) for b, _, m, *_ in line]
+    for db_ in (-12, 0):
+        r = Stage(90.0)
+        r.band()
+        r.box = laptop()
+        r.speakers = 1.0
+        r.to_beat(4.0)
+        loop = analysis.db(np.sqrt(np.mean(r.air[SR:2 * SR] ** 2)))
+        r.speakers = float(10 ** ((-23.0 + db_ - loop) / 20))                 # the voice is at about -23 dB
+        r.sing([(b + 12.0, *x) for b, *x in line], 11.0, 20.5)
+        t = r.song.tracks.get("hum_1")
+        got = sorted((n.beat, n.pitch % 12) for n in t.notes) if t else []
+        hit = len(set(got) & {((b + 12.0) % 8.0, p) for b, p in want})
+        check(hit >= len(want) - (db_ > -6) and len(got) <= len(want) + (db_ > -6), f"talk button, the loop {db_:+d} dB against the voice: only what was hummed", f"{hit} of {len(want)}, {len(got)} notes: {got}")
+
+    # the same with the H key, which records in the background
+    r.tool("record_hummed_melody", bars=2)
+    job = r.st._rec_job
+    tid = job.track_id
+    r.blocks(2)
+    while not job.t_start:
+        r.blocks(1)
+    y = np.zeros(int(9 * r.eng.transport.spb))
+    beats(y, line, 120, 0.0)
+    put(r.air, y, job.t_start / SR)
+    until = time.time() + 30
+    while r.st._rec_job is not None and time.time() < until:
+        r.blocks(1)
+        time.sleep(0.002 if job.phase == "captured" else 0.0)
+    t = r.song.tracks.get(tid)
+    got = sorted((n.beat, n.pitch % 12) for n in t.notes) if t else []
+    hit = len(set(got) & set(want))
+    check(hit >= len(want) - 1 and len(got) <= len(want) + 1, "H key, as loud as the voice: the same", f"{hit} of {len(want)}, {len(got)} notes: {got}")
+
+    r = Stage(60.0)
+    r.band()
+    r.sing([(b + 12.0, *x) for b, *x in line], 11.0, 20.5)
+    check(r.st.desk.now.heard is r.st.desk.now.audio, "on headphones the recording stays as it is")
+
+    from backend.test_features import beatbox
+    groove = {b + h: k for b in (0.0, 4.0) for h, k in ((0.0, "k"), (0.5, "h"), (1.0, "s"), (1.5, "h"), (2.0, "k"), (2.5, "k"), (3.0, "s"), (3.5, "h"))}
+    for db_ in (-20, -6):
+        r = Stage(90.0)
+        r.band()
+        r.box, r.speakers = laptop(), 1.0
+        r.to_beat(4.0)
+        y = beatbox(groove, 120) * 0.5
+        r.speakers = float(np.std(y) / np.std(r.air[SR:2 * SR]) * 10 ** (db_ / 20))
+        r.sing([], 11.0, 20.5, extra=np.concatenate((np.zeros(int(r.eng.transport.spb)), y)))
+        t = next((t for t in r.song.tracks.values() if t.origin == "beatbox"), None)
+        got = {round((n.beat + 12.0) % 8.0, 2): {36: "k", 38: "s", 42: "h"}.get(n.pitch) for n in t.notes} if t else {}
+        hit = sum(got.get((b + 12.0 + 12.0) % 8.0) == k for b, k in groove.items())
+        check(hit >= 14 and len(got) <= 18, f"beatboxing, the loop {db_:+d} dB against it: the groove, not the band's", f"{hit} of 16 hits, {len(got)} notes")
+
+    # nobody hums like a synthesiser
+    bps = 122 / 60.0
+    segs = [(0.52, 1.0, 48.7, 1.0), (1.04, 1.28, 47.6, 1.0), (1.30, 1.80, 48.5, 1.0), (1.84, 3.10, 45.5, 1.0)]
+    n = hum_to_midi.segments_to_notes(segs, 122, "A", "minor", 0.25, 8.0)
+    up = [np.sign(b.pitch - a.pitch) for a, b in zip(n, n[1:])]
+    check(up == [-1, 1, -1], "the line goes up and down where the hum did", " ".join(str(x.pitch) for x in n))
+    late = [(b / bps + 0.065, (b + 0.4) / bps + 0.065, 57.0 + i % 3, 1.0) for i, b in enumerate((1.0, 2.0, 2.5, 4.0, 5.5, 6.0))]
+    n = hum_to_midi.segments_to_notes(late, 122, "A", "minor", 0.25, 8.0)
+    check([x.beat for x in n] == [1.0, 2.0, 2.5, 4.0, 5.5, 6.0], "a hum that is always a little late lands on the beat", str([x.beat for x in n]))
+    even = [(b / bps, (b + 0.2) / bps, 57.0, 1.0) for b in (0.0, 0.25, 0.75, 1.0, 1.75, 2.25)]
+    n = hum_to_midi.segments_to_notes(even, 122, "A", "minor", 0.25, 8.0)
+    check([x.beat for x in n] == [0.0, 0.25, 0.75, 1.0, 1.75, 2.25], "one that is on time stays there, sixteenths too", str([x.beat for x in n]))
+    y = np.zeros(int(2.5 * SR))
+    t = np.arange(int(1.4 * SR)) / SR
+    m = 52.6 + 2.6 * np.clip(1.0 - t / 0.22, 0.0, 1.0)                        # slides down into the note
+    ph = 2 * np.pi * np.cumsum(440.0 * 2.0 ** ((m - 69.0) / 12.0)) / SR
+    put(y, sum(np.sin(k * ph) / k for k in range(1, 9)) * 0.15 * np.minimum(1.0, np.minimum(t / 0.02, (1.4 - t) / 0.05)), 0.5)
+    got = analysis.analyse(y.astype(np.float32), SR).notes
+    check(len(got) == 1 and abs(got[0].midi - 52.6) < 0.3 and abs(got[0].start - 0.5) < 0.04, "sliding into a note is one note", str([(round(x.start, 2), round(x.midi, 1)) for x in got]))
+
+
 def kinds() -> None:
     from backend.audio.voice.analysis import analyse
     rng = np.random.default_rng(2)
@@ -773,7 +875,7 @@ def cutting() -> None:
     check(out.size == n and out.max() <= 1.0, "and is never longer than the loop")
 
 
-GROUPS = {f.__name__: f for f in (anchor, timing, notes, kinds, gender, choir, session, routing, cutting)}
+GROUPS = {f.__name__: f for f in (anchor, timing, notes, speakers, kinds, gender, choir, session, routing, cutting)}
 
 
 def main() -> int:

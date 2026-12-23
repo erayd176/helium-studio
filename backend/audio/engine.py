@@ -37,6 +37,7 @@ from backend.state.models import FXConfig, SongState, Track
 log = logging.getLogger("helium.engine")
 
 N_BANDS = 16
+SENT_BLOCKS = 120 * SAMPLE_RATE // BLOCK_SIZE      # two minutes, as long as the microphone's memory
 CUT_IN, CUT_OUT = 48, 256      # samples a track takes to come in / go out when that happens on a bar line
 FADE_KINDS = ("in", "out", "open", "close", "sweep", "build")
 HELD_FADES = ("out", "close")  # these keep their end value until the studio made it permanent
@@ -249,6 +250,7 @@ class RecordJob:
     bpm: float = 0.0
     t_start: int = 0              # engine timeline sample where recording starts
     t_end: int = 0
+    on_speakers: bool = False     # the microphone heard the loop as well
     done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -272,6 +274,7 @@ class AudioEngine:
 
         self.timeline = 0                                    # samples rendered since start
         self.ledger = BeatLedger(self.sr)
+        self._sent = np.zeros(SENT_BLOCKS * self.n, dtype=F32)   # what went to the speakers, for the microphone to ignore
         self.clock = (0, 0.0)                                # timeline and beat that belong together, for other threads
         self.triggers: collections.deque = collections.deque(maxlen=512)
         self.bands = np.zeros(N_BANDS)
@@ -440,6 +443,7 @@ class AudioEngine:
             except Exception:  # never let the audio thread die
                 log.exception("render block failed")
                 item = (np.zeros((self.n, 2), dtype=F32), self.timeline)
+                self._keep_sent(0.0)
                 self.timeline += self.n
                 self.clock = (self.timeline, self.transport.beat)
             while self._running:
@@ -448,6 +452,20 @@ class AudioEngine:
                     break
                 except queue.Full:
                     continue
+
+    def _keep_sent(self, x) -> None:
+        a = self.timeline % self._sent.shape[0]
+        self._sent[a:a + self.n] = x
+
+    def sent(self, start: float, n: int) -> np.ndarray:
+        """The mix that went to the speakers from timeline sample `start` on, in mono. Zeros where that
+        is too long ago, or not yet."""
+        out, size = np.zeros(max(0, n), dtype=F32), self._sent.shape[0]
+        now, start = self.timeline, int(round(start))
+        lo, hi = max(start, now - size + self.n, 0), min(start + n, now)
+        if hi > lo:
+            out[lo - start:hi - start] = self._sent[np.arange(lo, hi) % size]
+        return out
 
     # ------------------------------------------------------------------ control (any thread)
     def command(self, fn) -> None:
@@ -972,6 +990,7 @@ class AudioEngine:
             b = np.clip((20.0 * np.log10(b / (n * 0.25) + 1e-7) + 66.0) / 60.0, 0.0, 1.0)
             self.bands = np.maximum(b, self.bands * 0.82)
 
+        self._keep_sent((out[0] + out[1]) * F32(0.5))
         self.timeline += n
         self.clock = (self.timeline, tr.beat)      # the beat alone moves on early in a block
         load = (time.perf_counter() - t0) / (n / self.sr)

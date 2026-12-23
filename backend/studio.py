@@ -32,7 +32,7 @@ from backend.audio.instruments import midi_out, sf2_engine
 from backend.audio.mic import MicHub, list_devices
 from backend.audio.midi_in import FADER_TOP, MidiIn, Played
 from backend.audio.performance import Performance
-from backend.audio.voice import analysis
+from backend.audio.voice import analysis, bleed
 from backend.bars import BarJobs
 from backend.config import BEATS_PER_BAR, SAMPLE_RATE, settings
 from backend.state.history import describe_change
@@ -45,6 +45,7 @@ VERSION = "2.1.0"
 ACTIVITY_LOG = config.DATA_DIR / "activity.jsonl"
 KEEP_ACTIONS = 60
 VOICE_RENDER = 2             # raise it when a vocal chain changes, so old renders are not reused
+LISTEN_S = 4.0               # how much from before a take is used to learn what the speakers sound like
 TAKE_PRE_S = 0.09            # hummed / beatboxed takes keep this much audio from before beat one
 
 TEXT = "_json"               # a message that brings its JSON along (see state_text)
@@ -896,6 +897,8 @@ class Studio:
                 self.countdown(mode, "error", bars, tid,
                                message="No signal from the microphone. Check the input in settings and try again.")
                 return
+            if mode in ("hum_capture", "beatbox_capture"):
+                take, job.on_speakers = self._voice_only(job, take, pre, latency)
             if mode == "calibrate":
                 self._finish_calibration(job, take)
             elif mode == "hum_capture":
@@ -947,6 +950,18 @@ class Studio:
         return hum_to_midi.segments_to_notes(segs, bpm, song.key, song.mode, cfg.grid, total, cfg.start_beat,
                                              self._CENTERS.get(track.role, 67), cfg.snap, cfg.strength, tl.chord_at)
 
+    def _voice_only(self, job: RecordJob, take: np.ndarray, pre: int, latency_ms: float) -> tuple[np.ndarray, bool]:
+        """The take without the loop from the speakers, and whether that was in there. The bars before it are listened to as well:
+        there the loop is alone, which shows best how it sounds in this room."""
+        sr = self.mic.sr
+        lead = int(LISTEN_S * sr)
+        t0, size = job.t_start - pre - lead, lead + take.shape[0]
+        heard, there = bleed.remove(self.mic.read_timeline(t0, size, latency_ms * sr / 1000.0), self.engine.sent(t0, size), sr)
+        if not there:
+            return take, False
+        log.info("the loop from the speakers was taken out of the recording")
+        return heard[lead:], True
+
     def _finish_notes_take(self, job: RecordJob, take: np.ndarray, n: int, origin: str, pre: int = 0) -> None:
         """`take` = `pre` samples from before the take started, then the n samples of the take."""
         tid = job.track_id
@@ -963,7 +978,7 @@ class Studio:
                 return
             cfg = t.hum or HumConfig()
             heard = tools.heard_tracks(s, tid)
-        skip = self.desk.not_the_line(take[:pre + n], sr, start_beat, job.bpm, heard) if origin == "hum" else []
+        skip = self.desk.not_the_line(take[:pre + n], sr, start_beat, job.bpm, heard, job.on_speakers) if origin == "hum" else []
         probe = t.model_copy(update={"raw_clip_path": raw_path, "clip_bpm": job.bpm, "origin": origin,
                                      "hum": HumConfig(**{**cfg.model_dump(), "start_beat": start_beat, "skip": skip})})
         notes = self.read_take(probe, s)                    # slow part (pitch tracking) outside the lock

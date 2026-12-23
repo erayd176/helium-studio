@@ -10,6 +10,14 @@ changes on the next bar. What is hard to put into words you can hum, beatbox or 
 **Works today:** asking for chords, bass, drums, keys and sound changes; humming, beatboxing and singing parts in; scenes, build-ups, MIDI controllers, recording the whole set, undo and export.<br>
 **Still rough:** quiet or breathy humming, and Windows and Mac, which pass the automated checks but have not been played on real machines yet. [More on both](#status-and-roadmap), or [tell me how it went](https://github.com/erayd176/helium-studio/issues).
 
+## New in 2.1
+
+- **Hum, beatbox or sing while you hold `Space`.** It lands where you performed it, without a count-in.
+- **Better humming.** The studio takes its own sound out of the recording, so the speakers may stay on, and it reads your line as a whole: a little flat or a little late still gives the tune you meant.
+- **A choir for your voice.** Eight harmonies that follow the chords, a female or male singer, and takes you can chop and move.
+- **Made for playing live.** Scenes and moves on the bar, build-ups, MIDI controllers, and `R` records the whole set.
+- **Easier to start.** Paste the key into the start screen; your work survives updates.
+
 ## What it is
 
 Helium Studio is an attempt at an "invisible DAW": making music without operating one. There
@@ -63,7 +71,8 @@ and downloads a 32 MB bank of sampled instruments. After that it starts in secon
 `http://127.0.0.1:8000`. Keep the terminal window open while you play; closing it stops the studio.
 
 **You also need** a current desktop browser (developed against Chrome), a microphone, and
-headphones, so the microphone hears you and not the loop.
+headphones for singing, so the microphone hears you and not the loop. For humming and beatboxing the
+speakers may stay on.
 
 ### 2. Add a key to talk to it
 
@@ -99,8 +108,9 @@ With a key set, each command you speak is sent to the model provider as a short 
 (16 kHz mono), together with a text description of the current session. That includes what you hum or
 sing while you hold the talk button, because the model decides what becomes of it. Takes recorded with
 `H`, `B` and `V` are analysed and processed locally and are not uploaded. A recording with nothing in it
-is not sent. Without a key, nothing is sent anywhere. Plain commands such as "mute the bass" are carried out on your machine: typed ones are not
-sent, spoken ones are sent to be written down. The next request then mentions what was done.
+is not sent. Without a key, nothing is sent anywhere. Plain commands such as "mute the bass" are carried
+out on your machine: typed ones are not sent, spoken ones are sent to be written down. The next request
+then mentions what was done.
 
 Sessions, recordings, exports and the key live in a folder of your user account, so an update or a
 deleted download does not take them along: `~/.local/share/helium-studio` on Linux, `~/Library/Application
@@ -137,13 +147,11 @@ written for version 2.0, so what is newer is only described here.
 | **Sounds** | 475 sounds in 15 families: 201 synthesised or physically modelled, 274 sampled. Audition them in time with the loop. |
 | **Sound design** | Every synth, string and piano model has its own controls, plus *Mutate*, *Surprise* and *Reset*. Or say "longer release, and make it wobble". |
 | **Lines** | 88 playing styles (strumming, fingerpicking, stride piano, walking bass, drill drums ...), busyness, octave, length, and note edits such as quantize, humanize and double time. |
-| **Hum while you talk** | Hold `Space` and hum, beatbox or sing over the loop, alone or with words: *"make this the bass line: dum dum da dum"*. The note you sing shows above the button. Humming and beatboxing work without a key. |
-| **Hum** | Every take gets its own track and instrument. The take is kept, so grid, pitch snapping and tightness can be changed afterwards without humming again. |
+| **Hum** | With `H`, or while you hold `Space`, alone or with words: *"make this the bass line: dum dum da dum"*. The take is kept, so grid, pitch snapping and tightness can be changed afterwards. Works without a key. |
 | **Beatbox** | A drum pattern from your mouth, played by any of the drum kits. |
 | **Sample your voice** | Sing one long note and it becomes an instrument that plays the chords. |
 | **Sing** | Bar-locked vocal loops of up to 16 bars with 26 voice chains: pitch correction to the key, the chords or any note, doubler, vocoder, stutter, reverse. |
-| **Choir** | Eight harmonies that follow the chords (lush, trio, warm, double, octaves, third, fifth, gospel), and *Female* or *Male* for another singer. The choir always follows the lead, and *You* and *None* bring back exactly what you sang. |
-| **Cut the take** | The whole recording is kept. Chop it, stutter it, or say "start at the second line" or "move it a beat later", as often as you like. |
+| **Choir and cuts** | Eight harmonies that follow the chords, and *Female* or *Male* for another singer. Chop, stutter or move the take as often as you like; what you sang is always kept. |
 | **Song** | Click the key for key, mode, swing, loop length (1 to 32 bars), tap tempo and metronome. Click a chord to change it, its length, or add one. A new key takes chords, written lines and sung loops along. |
 | **Scenes** | Eight snapshots of who plays what, in which key and over which chords. Save with `Shift+1..8`, launch with `1..8`, on the next bar or the next 2, 4 or 8. |
 | **Moves** | Build-ups, filter sweeps, drops and fades over 1 to 16 bars, for the whole mix or one track. |
@@ -253,6 +261,9 @@ The parts that took the most care:
 - **Your voice sits where you heard yourself.** The engine keeps a ledger of which beat it played at
   which sample, so what goes into the microphone is matched to the loop to the sample, also when the
   browser delivers late. Delay is remembered per microphone and output.
+- **The microphone may hear the loop.** The engine remembers what it sent to the speakers. After a hum or
+  a beat it finds that sound in the recording, learns how speakers and room changed it, and subtracts it.
+  On headphones the recording is not touched.
 - **Pitch tracking that does not stall the audio.** The tracker (McLeod's method with a Viterbi path
   against octave jumps) runs in compiled code that releases Python's lock. Of 588 synthetic test notes it
   finds all, on average 3 ms from their start, in 0.05 s per 9 s take; librosa's pYIN, used before, found
@@ -313,6 +324,7 @@ What they report on the development machine (Ryzen 7 8845HS, Ubuntu 25.04):
 | Rendering one 512-frame block of a full arrangement | about 1.3 ms on average, 3 ms at the 99th percentile, 5 ms at worst, of 11.6 ms available |
 | An 8-bar hummed line of 32 notes | 32 of 32 on the right beat and pitch, also when hummed 40 ms early or 45 ms late |
 | An 8-bar beatboxed pattern of 36 hits | 35 or 36 land as the right drum on the right beat |
+| Humming with the loop 12 dB below the voice, or as loud as it | 7 of 7 notes, nothing else; at equal loudness at most one missed or invented |
 | A sung loop against the beat | within 0.2 ms, through voice chain, effects and mixer |
 | Singing while holding the talk button | cut to within 1 ms of where it was sung, heard within 10 ms of it, with 0 to 143 ms of delay |
 | The loop while a choir is rendered | 99% of blocks in under 5 to 9 ms, of 11.6 ms available; no underruns |

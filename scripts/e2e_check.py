@@ -414,7 +414,8 @@ async def run_top(port: int) -> None:
         check(cd.get("phase") == "done" and top(cd) < 1.0 and cd["rec_after"] < 5.5, "from a standstill: one bar of count-in, then the take starts on bar one of the loop",
               f"recording began {cd['rec_after']:.1f} s after the key, at loop beat {(cd.get('rec_beat') or 0) % 16:.2f}")
         check(bars_ok(new) == "A C E D", "a four-bar phrase sung from the top lands bar for bar", bars_ok(new))
-        await c.wait(lambda: (c.beat_now() or 0) % 16 > 2.5, 12, "a spot in the middle of the loop")
+        # in bar three the count-in would start at once and there would be nothing to wait for
+        await c.wait(lambda: c.tele.get("playing") and 2.5 < (c.beat_now() or 0) % 16 < 5.5, 15, "a spot early in the loop")
         cd = await c.take("hum", 4, phrase, track_id=new, timeout=60)
         check(cd.get("phase") == "done" and top(cd) < 1.0 and cd["armed_left"] > 4.5, "while playing: it waits for the loop to come round, with a bar countdown",
               f"waited {cd['armed_left'] / 4:.1f} bars, began at loop beat {(cd.get('rec_beat') or 0) % 16:.2f}")

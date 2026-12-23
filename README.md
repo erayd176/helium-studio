@@ -10,13 +10,21 @@ changes on the next bar. What is hard to put into words you can hum, beatbox or 
 **Works today:** asking for chords, bass, drums, keys and sound changes; humming, beatboxing and singing parts in; scenes, build-ups, MIDI controllers, recording the whole set, undo and export.<br>
 **Still rough:** quiet or breathy humming, and Windows and Mac, which pass the automated checks but have not been played on real machines yet. [More on both](#status-and-roadmap), or [tell me how it went](https://github.com/erayd176/helium-studio/issues).
 
-## New in 2.1
+## What got better in 2.1
 
-- **Hum, beatbox or sing while you hold `Space`.** It lands where you performed it, without a count-in.
-- **Better humming.** The studio takes its own sound out of the recording, so the speakers may stay on, and it reads your line as a whole: a little flat or a little late still gives the tune you meant.
-- **A choir for your voice.** Eight harmonies that follow the chords, a female or male singer, and takes you can chop and move.
-- **Made for playing live.** Scenes and moves on the bar, build-ups, MIDI controllers, and `R` records the whole set.
-- **Easier to start.** Paste the key into the start screen; your work survives updates.
+| | 2.0 | 2.1 |
+| --- | --- | --- |
+| **Humming with the speakers on** | the bass line from the speakers became notes too | the studio takes its own sound out of the recording first |
+| **Humming a little flat or late** | every note was rounded by itself, often to the wrong one | the line is read as a whole, so the tune and the beat you meant come out |
+| **Holding `Space`** | for talking only | hum, beatbox or sing as well; it lands where you performed it, without a count-in |
+| **Singing** | harmony presets | a choir that follows the chords, a female or male singer, and takes you can chop and move |
+| **Dragging a fader in a full song** | could make the sound stutter | plays on without a gap |
+| **Scenes** | parts could switch a moment apart | everything switches on the same bar line |
+| **Your work** | lived in the studio's folder | survives updates, with a backup of the autosave |
+| **Model key** | edit a file and restart | paste it into the start screen |
+
+**New for playing live:** `R` records the whole set, build-ups and filter sweeps, MIDI controllers and
+keyboards, tap tempo, loops of 1 to 32 bars, and `?` shows every key.
 
 ## What it is
 

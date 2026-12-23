@@ -69,6 +69,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy libportaudio2 libfluidsynth3
       - name: Start it with the launcher
+        id: started
         working-directory: helium-studio
         run: |
           case "$RUNNER_OS" in
@@ -78,23 +79,24 @@ jobs:
           esac
           [ "$RUNNER_OS" = Windows ] && py=.venv/Scripts/python.exe || py=.venv/bin/python
           echo "PY=$py" >> "$GITHUB_ENV"
-      - if: contains(fromJSON('["features", "all"]'), matrix.part)
+      - if: ${{ !cancelled() && steps.started.outcome == 'success' && contains(fromJSON('["features", "all"]'), matrix.part) }}
+        # every part runs, even when one before it failed: Macs are hard to get
         working-directory: helium-studio
         run: |
           $PY -m backend.test_features
           $PY -m backend.test_jam --offline
           $PY -m backend.test_live
-      - if: contains(fromJSON('["end-to-end", "all"]'), matrix.part)
+      - if: ${{ !cancelled() && steps.started.outcome == 'success' && contains(fromJSON('["end-to-end", "all"]'), matrix.part) }}
         working-directory: helium-studio
         run: $PY -m scripts.e2e_check
-      - if: contains(fromJSON('["takes", "all"]'), matrix.part)
+      - if: ${{ !cancelled() && steps.started.outcome == 'success' && contains(fromJSON('["takes", "all"]'), matrix.part) }}
         working-directory: helium-studio
         run: $PY -m scripts.e2e_check --takes
       - name: Virtual sound card
-        if: runner.os != 'Linux' && contains(fromJSON('["features", "all"]'), matrix.part)
+        if: ${{ !cancelled() && steps.started.outcome == 'success' && runner.os != 'Linux' && contains(fromJSON('["features", "all"]'), matrix.part) }}
         uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
       - name: Play through it
-        if: runner.os != 'Linux' && contains(fromJSON('["features", "all"]'), matrix.part)
+        if: ${{ !cancelled() && steps.started.outcome == 'success' && runner.os != 'Linux' && contains(fromJSON('["features", "all"]'), matrix.part) }}
         working-directory: helium-studio
         env:
           PYTHONPATH: .

@@ -331,10 +331,17 @@ async def run(port: int) -> None:
               "two scenes saved, scene 1 launched", str(c.song["scenes"]))
         bar0 = c.tele.get("bar", 0)
         await c.tool("scene", dict(action="launch", slot=2))
-        await c.wait(lambda: c.tele.get("bar", 0) >= bar0 + 2, 8, "two bars")
-        lv = c.tele.get("levels", {})
-        check(lv.get("drums", 1) < 0.01 and lv.get("piano", 0) > 0.01, "after launching the break the drums are silent, the rest plays",
-              f"drums={lv.get('drums', 0):.3f} piano={lv.get('piano', 0):.3f}")
+        # launched on the very end of a bar it lands on the line after the next: listen for a beat from there
+        await c.wait(lambda: c.tele.get("pos", 0) >= (bar0 + 2) * 4 + 1, 10, "two bars")
+        heard = {"drums": 0.0, "piano": 0.0}
+
+        def listen() -> bool:
+            for tid in heard:
+                heard[tid] = max(heard[tid], c.tele.get("levels", {}).get(tid, 1.0 if tid == "drums" else 0.0))
+            return c.tele.get("pos", 0) >= (bar0 + 2) * 4 + 2
+        await c.wait(listen, 4, "a beat")
+        check(heard["drums"] < 0.01 and heard["piano"] > 0.01, "after launching the break the drums are silent, the rest plays",
+              " ".join(f"{k}={v:.3f}" for k, v in heard.items()))
 
         print("\n== history ==")
         h = c.history

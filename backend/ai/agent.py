@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Callable
 
 from backend import config
@@ -653,7 +654,7 @@ class HeliumAgent:
     def _run(self, text: str | None, wav: bytes | None, emit) -> dict:
         studio = self.studio
         transcript = text or ""
-        turn_id = f"turn:{time.monotonic_ns()}"          # every commit of this turn = one undo step
+        turn_id = f"turn:{uuid.uuid4().hex}"             # every commit of this turn = one undo step
         reply = ""
         results: list[dict] = []
         t0 = time.monotonic()

@@ -451,11 +451,13 @@ def performance() -> None:
     spb = int(sr * 0.5)
     ducked, plain = r.rms(x[spb:3 * spb]), r.rms(x[8 * spb:10 * spb])
     check(ducked > plain * 0.7, "talking over it is not on the recording", f"{ducked:.3f} while talking, {plain:.3f} after")
+    r.blocks(1)                                      # it lets go between two blocks
     check(not r.st.performing and r.eng.tap is None, "the recorder has let go of the engine")
     r.eng.metronome = False
     r.st.record_performance(True)
+    p = r.st._performance
     r.st.record_performance(False)
-    time.sleep(0.2)
+    p.wait()
     check("Nothing was played, so nothing was recorded" in r.toasts(), "an empty recording leaves no file")
 
 

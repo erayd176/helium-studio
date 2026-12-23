@@ -824,6 +824,14 @@ def midi() -> None:
         time.sleep(0.02)
     m.scan()
     check(bool(asked), "and used as soon as the service answers", f"{time.time() - t0:.1f} s later")
+    mido.get_input_names = lambda: [None]                    # a Mac lists a box like this while it is being pulled out
+    try:
+        m.scan()
+        passed = True
+    except Exception as e:
+        passed = False
+        print(f"  --   {type(e).__name__}: {e}")
+    check(passed, "a port that has lost its name is passed over")
     midi_system.ready, mido.get_input_names, midi_out._tried = real, get_names, tried
 
     if sys.platform.startswith("linux") or sys.platform == "darwin":

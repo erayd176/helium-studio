@@ -81,7 +81,8 @@ class MidiIn:
         if not midi_system.ready():
             raise RuntimeError(midi_system.NOT_READY)
         import mido
-        names = [n for n in dict.fromkeys(mido.get_input_names()) if not any(w in n.lower() for w in _IGNORE)]
+        # one that is just being pulled out can be listed without a name
+        names = [n for n in dict.fromkeys(mido.get_input_names()) if n and not any(w in n.lower() for w in _IGNORE)]
         with self._lock:
             gone = [n for n in self._ports if n not in names]
             new = [n for n in names if n not in self._ports]

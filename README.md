@@ -7,7 +7,7 @@ changes on the next bar. What is hard to put into words you can hum, beatbox or 
 
 <sub>▶ Click for the 30-second demo, sound on. Three requests, one loop. They were sent as text for the recording, and the wait after the first one is shortened.</sub>
 
-**Works today:** asking for chords, bass, drums, keys and sound changes; humming, beatboxing and singing parts in; scenes, undo and export.<br>
+**Works today:** asking for chords, bass, drums, keys and sound changes; humming, beatboxing and singing parts in; scenes, build-ups, MIDI controllers, recording the whole set, undo and export.<br>
 **Still rough:** quiet or breathy humming, and Windows and Mac, which pass the automated checks but have not been played on real machines yet. [More on both](#status-and-roadmap), or [tell me how it went](https://github.com/erayd176/helium-studio/issues).
 
 ## What it is
@@ -66,21 +66,16 @@ headphones, so the microphone hears you and not the loop.
 
 ### 2. Add a key to talk to it
 
-Get a key from [OpenRouter](https://openrouter.ai/keys) or [Google AI Studio](https://aistudio.google.com/apikey),
-put it into the file `backend/.env` (created on the first start), save, and start the studio again:
+Get a key from [OpenRouter](https://openrouter.ai/keys) or [Google AI Studio](https://aistudio.google.com/apikey)
+and paste it into the field on the start screen, or later into *Settings → Model key*. The studio checks
+it and keeps it in your data folder, in a file only your user account can read. No restart needed.
 
-```
-OPENROUTER_API_KEY=sk-or-...      # OpenRouter, model google/gemini-helium
-# or
-GEMINI_API_KEY=...                # Google directly, model gemini-helium
-```
-
-To open that file from a terminal in the studio's folder: `notepad backend\.env` on Windows,
-`open -e backend/.env` on a Mac. Finder hides files that start with a dot.
+If you prefer a file, set `OPENROUTER_API_KEY` or `GEMINI_API_KEY` in `backend/.env` (created on the
+first start) and start the studio again. A key typed into the app wins over that file.
 
 **Without a key**, everything except the model works: starter grooves, the sound library, the
-inspector, hummed, beatboxed and sung takes, scenes, history and export. Typed commands then
-understand the basics ("house 909 drums", "add a nylon guitar", "mute bass", "120 bpm", "scene 2").
+inspector, hummed, beatboxed and sung takes, scenes, MIDI, live recording, history and export. Typed
+commands then understand the basics ("house 909 drums", "add a nylon guitar", "mute bass", "120 bpm", "scene 2").
 
 <details>
 <summary><b>Details: what gets installed, and running from a git clone</b></summary>
@@ -102,7 +97,13 @@ understand the basics ("house 909 drums", "add a nylon guitar", "mute bass", "12
 With a key set, each command you speak is sent to the model provider as a short audio clip
 (16 kHz mono), together with a text description of the current session. Takes (hums, beatbox,
 vocals) are analysed and processed locally and are not uploaded. Without a key, nothing is sent
-anywhere. Sessions, recordings and exports live in `data/`, which git ignores.
+anywhere. Plain commands such as "mute the bass" are carried out on your machine: typed ones are not
+sent, spoken ones are sent to be written down. The next request then mentions what was done.
+
+Sessions, recordings, exports and the key live in a folder of your user account, so an update or a
+deleted download does not take them along: `~/.local/share/helium-studio` on Linux, `~/Library/Application
+Support/Helium Studio` on a Mac, `%LOCALAPPDATA%\Helium Studio` on Windows. If the studio's own `data/`
+folder already holds work from an earlier version, that one stays in use. The settings show which.
 
 The server has no login. It listens on `127.0.0.1` only and refuses requests that come from
 pages on other sites. Do not expose it to a network you do not trust.
@@ -117,9 +118,14 @@ pages on other sites. Do not expose it to a network you do not trust.
 5. Press `B` and beatbox two bars. Press `V` and sing four.
 6. Open the vocal track (`...`), choose *Gospel stack*, and turn up *Auto-tune*.
 7. `Shift+1` saves what is playing as scene 1. Mute a few tracks, `Shift+2`. Now `1` and `2` switch between them on the bar.
-8. Export the mix, the stems or the MIDI from the download button.
+8. Press `R`, play with the scenes and the build-up button, and press `R` again: the whole set is a WAV in the download menu.
+   The mix, the stems and the MIDI of the loop are there too.
 
-The full manual is a 27-page PDF: [`docs/Helium-Studio-Guide.pdf`](docs/Helium-Studio-Guide.pdf).
+Before your very first take the studio offers to measure the delay of your sound card. It takes five
+seconds, and takes then sit on the beat.
+
+The full manual is a 27-page PDF: [`docs/Helium-Studio-Guide.pdf`](docs/Helium-Studio-Guide.pdf). It was
+written for version 2.0, so what is new in 2.1 is only described here.
 
 ## What it can do
 
@@ -133,7 +139,11 @@ The full manual is a 27-page PDF: [`docs/Helium-Studio-Guide.pdf`](docs/Helium-S
 | **Beatbox** | A drum pattern from your mouth, played by any of the drum kits. |
 | **Sample your voice** | Sing one long note and it becomes an instrument that plays the chords. |
 | **Sing** | Bar-locked vocal loops of up to 16 bars with 26 voice chains: pitch correction to the key, the chords or any note, harmony stacks, doubler, vocoder, stutter, reverse. |
-| **Scenes** | Eight snapshots of who plays what. Save with `Shift+1..8`, launch with `1..8`, on the bar. |
+| **Song** | Click the key for key, mode, swing, loop length (1 to 32 bars), tap tempo and metronome. Click a chord to change it, its length, or add one. A new key takes chords, written lines and sung loops along. |
+| **Scenes** | Eight snapshots of who plays what, in which key and over which chords. Save with `Shift+1..8`, launch with `1..8`, on the next bar or the next 2, 4 or 8. |
+| **Moves** | Build-ups, filter sweeps, drops and fades over 1 to 16 bars, for the whole mix or one track. |
+| **Record the set** | `R` records everything the room hears to a 24-bit WAV, from bar line to bar line. Clicks and talk-over ducking stay out of it. |
+| **MIDI in** | Plug in a controller, click a fader, mute, solo or scene in the settings, move the control. A keyboard plays the track you choose, and *Keep* turns what you just played into notes. |
 | **History** | Every step is listed with what changed. Click one to go back there. |
 | **Export** | Mix, stems, multi-track MIDI and the session file. A virtual MIDI port lets another DAW record along (on Windows, create one with [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) first). |
 
@@ -152,11 +162,16 @@ The full manual is a 27-page PDF: [`docs/Helium-Studio-Guide.pdf`](docs/Helium-S
 | `H` / `Shift+H` | Hum a melody: one bar of count-in, then 2 / 4 bars. |
 | `B` / `Shift+B` | Beatbox a beat: 2 / 4 bars. |
 | `V` / `Shift+V` / `Alt+V` | Sing a loop: 4 bars / 8 bars / as long as the loop that is playing (up to 16). |
-| `1`–`8` / `Shift+1`–`8` | Launch a scene on the next bar / save what is playing as that scene. |
+| `1`–`8` / `Shift+1`–`8` | Launch a scene / save what is playing as that scene. A second press calls a waiting scene off. |
+| `M` or `S` (hold) + `1`–`9` | Mute or solo the track with that number. |
+| `R` | Record the performance; press again to stop. |
+| `G` | Tap the tempo, four times or more. |
+| `C` | Metronome. |
 | `/` or `Enter` | Type a command instead. |
 | `P` | Play / stop. |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo. |
 | `Esc` | Cancel listening or a take. |
+| `?` | Show all keys. |
 
 Takes start at the top of the loop they are played over. While the music plays, the screen counts
 the bars until the loop comes round; from a standstill, the take begins after a single bar of
@@ -173,6 +188,8 @@ count-in. An 8-bar take over an 8-bar melody therefore covers the whole phrase.
 - "Let me beatbox the drums." / "Make an instrument out of my voice."
 - "Record my voice for four bars." / "Let me sing over the whole melody." / "Make it a gospel stack." / "Hard tune it to the chords."
 - "Save this as the verse." / "Go to the verse." / "Undo that." / "Bounce the stems."
+- "Build up over eight bars." / "Fade the pad out." / "Close the filter, four bars."
+- "Make it twelve bars." / "Up a tone." / "Record the set."
 </details>
 
 <details>
@@ -196,7 +213,7 @@ scripts/hotkeys.sh talk        # or bind this command to any key yourself
 commands, then give it a keyboard shortcut in its details:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/hotkey/talk          # or hum, beatbox, toggle, undo, cancel
+curl -X POST http://127.0.0.1:8000/api/hotkey/talk          # or hum, beatbox, toggle, record, undo, cancel
 curl -X POST "http://127.0.0.1:8000/api/hotkey/vocal?bars=loop"
 ```
 
@@ -211,7 +228,8 @@ with its microphone on, or switch *Settings → Microphone* to *Studio*.
 The parts that took the most care:
 
 - **Real-time audio in Python.** The sound-card callback only copies. A render thread keeps
-  three 512-frame blocks queued ahead of it (11.6 ms each). Per-sample DSP such as filters,
+  three 512-frame blocks queued ahead of it (11.6 ms each), or one with *Low delay* on, for
+  playing on a keyboard. Per-sample DSP such as filters,
   string models and modal resonators runs in Numba-compiled kernels, block maths in NumPy, and
   the effects are [Pedalboard](https://github.com/spotify/pedalboard) plugins. Anything slow,
   like building an instrument, reading a SoundFont or analysing a take, happens on other
@@ -222,7 +240,7 @@ The parts that took the most care:
 - **One command, one transaction.** All tool calls of one model turn are applied to a private
   copy of the song and committed together: one undo step, one bar line.
 - **One set of tools for everyone.** Sliders, menus, hotkeys and the model all go through the
-  same 18 tools, so everything is undoable and shows up in the same history.
+  same 22 tools, so everything is undoable and shows up in the same history.
 - **Takes are locked to the grid.** Microphone audio is stamped with the engine's clock, a
   measured latency offset lines it up, and recording starts at the top of the loop it is played
   over. *Settings → Calibrate* measures the round trip of your setup.
@@ -257,17 +275,18 @@ The parts that took the most care:
 
 ## Checks
 
-There are four checks. The first three never touch your `data/` folder, never use a key and
-never play through the speakers; they "hum", "beatbox" and "sing" with synthetic voices.
+There are five checks. None of them touches your sessions, uses a key or plays through the
+speakers; they "hum", "beatbox" and "sing" with synthetic voices.
 
 ```bash
 .venv/bin/python -m backend.test_features        # every feature, offline
 .venv/bin/python -m scripts.e2e_check            # a sandboxed server, driven like the UI
 .venv/bin/python -m scripts.e2e_check --takes    # takes of 2 to 16 bars over a loop
 .venv/bin/python -m backend.test_jam --offline   # a scripted jam: levels, seams, timing
+.venv/bin/python -m backend.test_live            # playing live: edits, scenes, keys, fades, MIDI, saved sessions
 ```
 
-On Windows, write `.venv\Scripts\python` instead of `.venv/bin/python`. GitHub Actions runs all four
+On Windows, write `.venv\Scripts\python` instead of `.venv/bin/python`. GitHub Actions runs all five
 on Linux, Windows and macOS for every push, after starting the download zip with each system's
 launcher. Those shared machines have no microphone and uneven speed, so there underruns are
 reported but do not fail the run.
@@ -307,7 +326,7 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 **Holds up today**
 
 - The engine, on the machine above: no underruns in the end-to-end runs, with comfortable headroom.
-- Bar-accurate changes, undo and history, scenes, export.
+- Bar-accurate changes, undo and history, scenes, moves over several bars, live recording, export.
 - Take timing for humming, beatboxing and singing from 2 to 16 bars, against synthetic voices.
 - Running without a key.
 
@@ -316,12 +335,13 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 - **Windows and macOS are in beta.** The automated checks pass there, on machines without real
   speakers or a microphone. Nobody has played it on a real PC or Mac yet, so sound, microphone and
   latency are the things to watch. Reports are very welcome.
-- **Latency is per setup.** The 60 ms default is a guess for your hardware. Calibrate before
-  judging take timing. Bluetooth microphones are a poor fit.
+- **Latency is per setup.** The 60 ms default is a guess for your hardware. Let the studio measure
+  it before judging take timing. Bluetooth microphones are a poor fit.
 - **Real voices are harder than test voices.** Quiet, breathy or very low humming still produces
   wrong notes at times.
 - **Speaking needs a specific model.** The agent is written against Gemini Helium, which accepts
   audio directly. Other models would need a speech-to-text step that does not exist yet.
+- **MIDI input is new.** It is tested with a virtual port, not with a shelf of real controllers.
 - **Scenes, not songs.** There is no arrangement timeline. Scenes are launched by hand; a whole
   song cannot yet be chained and exported in one go.
 - **Python has a ceiling.** Dense arrangements on slower machines will underrun sooner than a
@@ -331,7 +351,7 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 **Next**
 
 - Song mode: chain scenes into intro, verse, chorus, and export the whole song.
-- Recording a performance: scene launches and mutes captured as you play.
+- Keeping a performance as an arrangement: scene launches and mutes captured as you play, not only the sound.
 - Loop-pedal style overdubs on an existing take.
 - Hosting VST3 instruments. Pedalboard can already do it; a trial with Surge XT worked.
 - A newer pitch tracker for quiet and breathy voices.
@@ -341,7 +361,7 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 
 Issues and pull requests are welcome. The most useful thing right now is a report from a
 setup that is not mine: your OS, audio interface and microphone, and what happened. For code
-changes, please run the first three checks above before opening a pull request; they need no
+changes, please run the checks above before opening a pull request; they need no
 key and no sound card.
 
 ## Licence and credits

@@ -64,16 +64,28 @@ if sf2_engine._module() is None:
 PY
 fi
 
+BUILD_UI=""
 if [ ! -f frontend/dist/index.html ]; then
   if ! command -v node >/dev/null; then
     echo "Node.js (20.19 or newer) is needed once, to build the UI: https://nodejs.org" >&2
     exit 1
   fi
+  BUILD_UI=1
   echo "Building the UI (one time)…"
-  if command -v pnpm >/dev/null; then
-    (cd frontend && pnpm install && pnpm build)
+elif [ -e .git ] && [ -n "$(find frontend/src frontend/index.html frontend/package.json -newer frontend/dist/index.html | head -n 1)" ]; then
+  # a git clone that was updated: the built UI is older than its source
+  if command -v node >/dev/null; then
+    BUILD_UI=1
+    echo "Building the UI again, it has changed…"
   else
-    (cd frontend && npm install && npm run build)
+    echo "Note: the UI is from an older version. Install Node.js (https://nodejs.org) to have it rebuilt."
+  fi
+fi
+if [ -n "$BUILD_UI" ]; then
+  if command -v pnpm >/dev/null; then TOOL=pnpm; else TOOL=npm; fi
+  if ! (cd frontend && "$TOOL" install && "$TOOL" run build); then
+    [ -f frontend/dist/index.html ] || exit 1
+    echo "The UI could not be built (see above). Starting with the older one."
   fi
 fi
 
@@ -85,7 +97,7 @@ fi
 
 if [ ! -f backend/.env ]; then
   cp backend/.env.example backend/.env
-  echo "Created backend/.env. Add OPENROUTER_API_KEY or GEMINI_API_KEY there to talk to Helium; everything else works without."
+  echo "Created backend/.env for settings. To talk to Helium, paste a model key into the start screen; everything else works without."
 fi
 
 URL="http://${HOST:-127.0.0.1}:${PORT:-8000}"

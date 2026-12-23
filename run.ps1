@@ -52,18 +52,31 @@ if (-not (Test-Path -LiteralPath $ready)) {
   New-Item -ItemType File -Path $ready | Out-Null
 }
 
-if (-not (Test-Path "frontend\dist\index.html")) {
+$built = Test-Path "frontend\dist\index.html"
+$stale = $false
+if ($built -and (Test-Path ".git")) {                       # a git clone that was updated: the built UI may be older than its source
+  $when = (Get-Item "frontend\dist\index.html").LastWriteTime
+  $newer = Get-ChildItem "frontend\src", "frontend\index.html", "frontend\package.json" -Recurse -File | Where-Object { $_.LastWriteTime -gt $when }
+  if ($newer) {
+    if (Get-Command npm -ErrorAction SilentlyContinue) { $stale = $true }
+    else { Write-Host "Note: the UI is from an older version. Install Node.js (https://nodejs.org) to have it rebuilt." }
+  }
+}
+if ((-not $built) -or $stale) {
   if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     Stop-Setup "This copy has no built UI. Download the zip from the Releases page, which includes it:`n  https://github.com/erayd176/helium-studio/releases`nOr install Node.js 20.19 or newer (https://nodejs.org) and start again."
   }
-  Write-Host "Building the UI (one time)..."
+  Write-Host $(if ($stale) { "Building the UI again, it has changed..." } else { "Building the UI (one time)..." })
   Push-Location frontend
   $tool = if (Get-Command pnpm -ErrorAction SilentlyContinue) { "pnpm" } else { "npm" }
   & "$tool.cmd" install
   if (-not $LASTEXITCODE) { & "$tool.cmd" run build }
   $failed = $LASTEXITCODE
   Pop-Location
-  if ($failed) { Stop-Setup "The UI could not be built (see above)." }
+  if ($failed) {
+    if (-not (Test-Path "frontend\dist\index.html")) { Stop-Setup "The UI could not be built (see above)." }
+    Write-Host "The UI could not be built (see above). Starting with the older one."
+  }
 }
 
 if (-not $env:HELIUM_NO_FETCH) {
@@ -81,7 +94,7 @@ if (-not $env:HELIUM_NO_FETCH) {
 
 if (-not (Test-Path "backend\.env")) {
   Copy-Item "backend\.env.example" "backend\.env"
-  Write-Host "Created backend\.env. Add OPENROUTER_API_KEY or GEMINI_API_KEY there to talk to Helium; everything else works without."
+  Write-Host "Created backend\.env. To talk to Helium, paste a model key into the start screen; everything else works without."
 }
 
 if (-not $env:HELIUM_NO_BROWSER) {

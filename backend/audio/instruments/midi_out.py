@@ -10,6 +10,7 @@ import threading
 
 import numpy as np
 
+from backend.audio import midi_system
 from backend.audio.instruments.base import F32, Instrument
 from backend.config import SAMPLE_RATE
 
@@ -39,6 +40,9 @@ def get_port():
     with _lock:
         if _tried:
             return _port
+        if not midi_system.ready():                  # it may come up later, so ask again next time
+            _port_error = midi_system.NOT_READY
+            return None
         _tried = True
         try:
             import mido  # type: ignore

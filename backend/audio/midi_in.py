@@ -11,6 +11,7 @@ import threading
 import time
 from typing import Callable
 
+from backend.audio import midi_system
 from backend.audio.instruments.midi_out import PORT_NAME
 from backend.config import BEATS_PER_BAR, settings
 
@@ -77,6 +78,8 @@ class MidiIn:
 
     def scan(self) -> None:
         """Open what has been plugged in, let go of what has been pulled out."""
+        if not midi_system.ready():
+            raise RuntimeError(midi_system.NOT_READY)
         import mido
         names = [n for n in dict.fromkeys(mido.get_input_names()) if not any(w in n.lower() for w in _IGNORE)]
         with self._lock:

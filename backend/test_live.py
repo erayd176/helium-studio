@@ -797,23 +797,74 @@ def midi() -> None:
     st.midi_command("arm", "pad")
     check(not r.tool("keep_played", track_id="pad")["ok"], "nothing played on a track, nothing to keep")
 
+    print("  -- the system")
+    from backend.audio import midi_system
+    from backend.audio.instruments import midi_out
+    answers = [-304, -304, 0]                                # what a Mac says when its MIDI service is down, then up
+    down = midi_system.Service(lambda: answers.pop(0), lambda: time.sleep(1), retry_s=0.3)
+    real, get_names = midi_system.ready, mido.get_input_names
+    asked: list[int] = []
+    midi_system.ready, mido.get_input_names = down.ready, lambda: asked.append(1) or []
+    tried, midi_out._tried = midi_out._tried, False
+    try:
+        m.scan()
+        stopped = False
+    except RuntimeError:
+        stopped = True
+    check(stopped and not asked and not midi_out.available() and not midi_out._tried, "without a MIDI service the MIDI library is left alone", str(midi_out.port_error()))
+    t0 = time.time()
+    while not down.ready() and time.time() - t0 < 5:
+        time.sleep(0.02)
+    m.scan()
+    check(bool(asked), "and used as soon as the service answers", f"{time.time() - t0:.1f} s later")
+    midi_system.ready, mido.get_input_names, midi_out._tried = real, get_names, tried
+
     if sys.platform.startswith("linux") or sys.platform == "darwin":
+        def until(test, seconds: float = 10) -> bool:
+            end = time.time() + seconds
+            while time.time() < end:
+                m.scan()
+                if test():
+                    return True
+                time.sleep(0.2)
+            return False
+
         try:
-            port = mido.open_output("Helium test box", virtual=True)
+            t0 = time.time()
+            while not midi_system.ready() and time.time() - t0 < 30:
+                time.sleep(0.2)
+            m.scan()
         except Exception as e:
-            print(f"  --   no virtual MIDI port on this machine ({e})")
+            print(f"  --   no MIDI on this machine ({e})")
             return
-        time.sleep(0.2)
-        m.scan()
-        found = [n for n in m.inputs if "Helium test box" in n or "RtMidi" in n]
-        if not found:
-            m_names = mido.get_input_names()
-            print(f"  --   ports: {m_names}")
-        check(bool(found), "a box that is plugged in is found while running", str(m.inputs))
-        port.close()
-        time.sleep(0.2)
-        m.scan()
-        check(not m.inputs or not found or found[0] not in m.inputs, "and dropped when it is pulled out")
+        box = subprocess.Popen([sys.executable, "-c", BOX], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            if not check(box.stdout.readline().strip() == "plugged in", "another program can offer a MIDI port"):
+                return
+            here = lambda: [n for n in m.inputs if "Helium test box" in n or "RtMidi" in n]     # noqa: E731
+            if not check(until(lambda: bool(here())), "a box that is plugged in is found while running", str(m.inputs)):
+                print(f"  --   ports: {mido.get_input_names()}")
+            st.midi_command("learn", "scene:2")
+            box.stdin.write("hit\n")
+            box.stdin.flush()
+            check(until(lambda: st.midi.learning is None, 5), "and what is played on it arrives", str(m.map))
+        finally:
+            box.stdin.close()
+            box.wait(10)
+        check(until(lambda: not here()), "and dropped when it is pulled out", str(m.inputs))
+
+
+BOX = """
+import sys, time, mido
+from backend.audio import midi_system
+while not midi_system.ready():
+    time.sleep(0.2)
+port = mido.open_output("Helium test box", virtual=True)
+print("plugged in", flush=True)
+for line in sys.stdin:
+    port.send(mido.Message("note_on", channel=9, note=40, velocity=100))
+port.close()
+"""
 
 
 GROUPS = {f.__name__: f for f in (edits, scenes, keys, fades, loops, performance, sessions, commands, midi)}

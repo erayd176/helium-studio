@@ -20,6 +20,7 @@ so nothing is sent to any outside service.
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import os
 import shutil
@@ -67,6 +68,8 @@ class Client:
         self.rev = -1
         self.tele: dict = {}
         self.tele_at = 0.0
+        self._pulse: collections.deque = collections.deque()    # (heard at, beat at second zero) of the last messages
+        self.late: list[float] = []             # how late each of them was, in ms
         self.history: dict = {}
         self.countdown: dict = {}
         self.toasts: list[dict] = []
@@ -87,6 +90,8 @@ class Client:
         self._mic = asyncio.create_task(self._mic_loop())
 
     async def stop(self):
+        if self.late:                                        # tells a busy machine from a fault
+            print(f"       (position messages came up to {max(self.late):.0f} ms late, {sum(x > 40 for x in self.late)} of {len(self.late)} by more than 40 ms)")
         for t in (self._task, self._mic):
             if t:
                 t.cancel()
@@ -101,7 +106,7 @@ class Client:
             elif k == "state":
                 self.song, self.rev = m["song"], m["rev"]
             elif k == "telemetry":
-                self.tele, self.tele_at = m, time.perf_counter()
+                self._feel(m, time.perf_counter())
             elif k == "history":
                 self.history = m
             elif k == "countdown":
@@ -134,11 +139,23 @@ class Client:
         await self.send(type="tool", name=name, args=args, quiet=True, **extra)
         return await self.wait(lambda: self.rev > rev, 6, f"{name} to apply")
 
+    def _feel(self, m: dict, at: float) -> None:
+        """Somebody who listens hears an even beat. Messages can only come late, never early, so the
+        one that puts the beat furthest ahead is the most punctual of the last seconds."""
+        was, self.tele, self.tele_at = self.tele, m, at
+        if not m.get("playing") or not was.get("playing") or m["bpm"] != was["bpm"] or m["pos"] < was["pos"]:
+            self._pulse.clear()                              # started again, or at another tempo
+        self._pulse.append((at, m["pos"] - at * m["bpm"] / 60.0))
+        while at - self._pulse[0][0] > 3.0:
+            self._pulse.popleft()
+        if m.get("playing"):
+            self.late.append((max(b for _, b in self._pulse) - self._pulse[-1][1]) * 60000.0 / m["bpm"])
+
     def beat_now(self, at: float | None = None) -> float | None:
         t = self.tele
         if not t or not t.get("playing"):
             return None
-        return t["pos"] + ((time.perf_counter() if at is None else at) - self.tele_at) * t["bpm"] / 60.0
+        return max(b for _, b in self._pulse) + (time.perf_counter() if at is None else at) * t["bpm"] / 60.0
 
     async def _mic_loop(self):
         """A fake browser microphone: 20 ms chunks of float32, synthesised from the beat the
@@ -228,9 +245,10 @@ async def run(port: int) -> None:
         check(all("patch_view" in c.song["tracks"][t] for t in ("bass", "piano", "guitar")), "tracks carry their control values (patch_view)")
         await c.send(type="setting", key="latency_ms", value=0)          # the simulated microphone has no acoustic delay
         await c.wait(lambda: c.tele.get("playing") and c.tele.get("pos", 0) > 6, 10, "the second bar")
-        lv = c.tele.get("levels", {})
-        check(c.tele.get("playing") and all(lv.get(t, 0) > 0.01 for t in ("drums", "bass", "piano", "guitar")), "all four are sounding",
-              " ".join(f"{k}={v:.2f}" for k, v in lv.items()))
+        # right after a start the sounds are still being loaded, so they may come in some bars later
+        up = lambda: c.tele.get("playing") and all(c.tele.get("levels", {}).get(t, 0) > 0.01 for t in ("drums", "bass", "piano", "guitar"))    # noqa: E731
+        check(await c.wait(up, 15, "all four tracks"), "all four are sounding",
+              f"beat {c.tele.get('pos', 0):.1f}: " + " ".join(f"{k}={v:.2f}" for k, v in c.tele.get("levels", {}).items()))
 
         print("\n== sound browsing (applies at once) ==")
         t0 = time.perf_counter()

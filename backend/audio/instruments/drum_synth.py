@@ -397,6 +397,7 @@ def _to_stereo(kit: dict, room_cfg, lofi_on: bool) -> dict[int, list[np.ndarray]
 
 _KITS: dict[str, dict] = {}
 _KIT_LOCK = threading.Lock()
+_KIT_LOCKS: dict[str, threading.Lock] = {}
 
 PRESETS: dict[str, dict] = {
     "909_drums": {}, "808_drums": {}, "live_drums": {}, "disco_drums": {}, "lofi_drums": {},
@@ -426,10 +427,15 @@ META: dict[str, tuple[str, str]] = {
 
 def get_kit(preset: str) -> dict:
     name = PRESETS.get(preset, {}).get("kit", preset if preset in PRESETS else "909_drums")
-    with _KIT_LOCK:
-        if name not in _KITS:
-            _KITS[name] = _build_kit(name)
-        return _KITS[name]
+    kit = _KITS.get(name)
+    if kit is None:
+        with _KIT_LOCK:
+            lock = _KIT_LOCKS.setdefault(name, threading.Lock())
+        with lock:                      # one for each kit: nobody queues behind the warm-up, which builds them all
+            kit = _KITS.get(name)
+            if kit is None:
+                kit = _KITS[name] = _build_kit(name)
+    return kit
 
 
 class DrumSynth(Instrument):

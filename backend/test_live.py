@@ -147,6 +147,31 @@ def edits() -> None:
     check(t.gain == 1.5 and (t.notes[0].beat, t.notes[0].pitch, t.notes[0].velocity) == (0.0, 127, 1), "values out of range are still caught")
 
 
+    print("  -- right after a start, while the drum kits are being built")
+    import threading
+
+    from backend.audio.instruments import drum_synth as ds
+    names = list(dict.fromkeys(ds.PRESETS[p].get("kit", p) for p in ds.PRESETS))[-2:]
+    kits, build, gate, begun = {n: ds._KITS.pop(n, None) for n in names}, ds._build_kit, threading.Event(), threading.Event()
+
+    def slow(name: str) -> dict:
+        if name == names[0]:
+            begun.set()
+            gate.wait(4)
+        return kits[name] or build(name)
+    ds._build_kit = slow
+    busy = threading.Thread(target=ds.get_kit, args=(names[0],))
+    busy.start()
+    begun.wait(4)
+    t0 = time.time()
+    ds.get_kit(names[1])
+    took = time.time() - t0
+    gate.set()
+    busy.join()
+    ds._build_kit = build
+    check(took < 2, "a sound that is needed now does not queue behind the ones being prepared", f"{took:.2f} s")
+
+
 def scenes() -> None:
     np = __import__("numpy")
     r = Rig()

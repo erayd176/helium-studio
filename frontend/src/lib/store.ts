@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { AiAction, Catalog, Countdown, DeviceInfo, ExportFile, HistoryEntry, SongState, StudioConfig, ToastLevel } from "../types";
+import type { AiAction, Catalog, Countdown, DeviceInfo, ExportFile, HistoryEntry, MidiMsg, SongState, StudioConfig, ToastLevel } from "../types";
 
 export interface ToastItem {
   id: number;
@@ -11,6 +11,13 @@ export type ConnState = "connecting" | "open" | "closed";
 export type MicState = "off" | "starting" | "on" | "denied";
 /** What the sound browser is open for: a new track, or another sound for an existing one. */
 export type BrowserTarget = { mode: "add" } | { mode: "swap"; trackId: string };
+
+/** A take that waits while the studio asks whether to measure the recording delay first. */
+export interface PendingTake {
+  kind: "hum" | "vocal" | "beatbox" | "sample";
+  bars: number | "loop";
+  trackId?: string;
+}
 
 export interface AppState {
   conn: ConnState;
@@ -37,6 +44,14 @@ export interface AppState {
   /** talk was started by tap (T / global hotkey): it sends by itself after a pause */
   handsFree: boolean;
   mic: MicState;
+  midi: Omit<MidiMsg, "type">;
+  /** what the studio said about the key that was just typed in */
+  keyResult: { ok: boolean; message: string } | null;
+  askCalibrate: PendingTake | null;
+  /** the list of all keys is open */
+  keysOpen: boolean;
+  /** tempo of the running tap, shown until the studio has it */
+  tapBpm: number | null;
 }
 
 let state: AppState = {
@@ -62,6 +77,11 @@ let state: AppState = {
   ptt: false,
   handsFree: false,
   mic: "off",
+  midi: { inputs: [], map: {}, learning: null, armed: null },
+  keyResult: null,
+  askCalibrate: null,
+  keysOpen: false,
+  tapBpm: null,
 };
 
 const listeners = new Set<() => void>();

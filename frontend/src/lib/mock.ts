@@ -2,7 +2,7 @@
 // does, so the whole UI can be developed and demoed without Python or an audio device:
 // sound browsing, the inspector's tools, takes, scenes and a history you can jump around in.
 //
-// Extra flags for looking at single states:  &empty=1  &stopped=1  &ptt=1  &nokey=1
+// Extra flags for looking at single states:  &empty=1  &stopped=1  &ptt=1  &nokey=1  &nomidi=1  &uncal=1
 //                                            &count=count_in|recording|processing
 
 import { loopBars } from "./loop";
@@ -10,10 +10,12 @@ import type {
   AiAction,
   ClientMsg,
   Countdown,
+  FadeInfo,
   FXConfig,
   GenRecipe,
   Hello,
   HistoryEntry,
+  MidiMsg,
   NoteEvent,
   SceneInfo,
   ServerMsg,
@@ -26,6 +28,7 @@ import type {
   Trigger,
   VocalConfig,
 } from "../types";
+import { pitchClass } from "./harmony";
 import { CATALOG, ENGINE_INFO, SOUNDS, VOCAL_LIBRARY, hash01, presetParams } from "./mockCatalog";
 import type { Link } from "./studio";
 
@@ -352,6 +355,12 @@ export class MockLink implements Link {
   private timeouts: number[] = [];
   private takeTimers: number[] = [];
   private taking: Countdown | null = null;
+  private midi: MidiMsg = { type: "midi", inputs: ["Launchkey Mini MK3"], map: { "cc:0:21": "fader:1", "cc:0:22": "fader:2", "note:9:36": "scene:1" }, learning: null, armed: null };
+  /** a scene that waits for its bar */
+  private queued: { slot: string; bar: number } | null = null;
+  /** `from` = the bar it starts on */
+  private fades: (Omit<FadeInfo, "progress"> & { from: number })[] = [];
+  private recordingFrom: number | null = null;
 
   constructor(private emit: (m: ServerMsg) => void) {
     const q = new URLSearchParams(location.search);
@@ -375,7 +384,14 @@ export class MockLink implements Link {
       sf2: "FluidR3_GM.sf2",
       midi_out: true,
       master_gain: 0.9,
+      launch_bars: 1,
+      low_delay: false,
+      metronome: false,
+      key_source: q.has("nokey") ? null : "env",
+      calibrated: !q.has("uncal"),
+      data_dir: "~/.local/share/helium-studio",
     };
+    if (q.has("nomidi")) this.midi = { ...this.midi, inputs: [], map: {} };
     const hello: Hello = {
       type: "hello",
       version: "mock",
@@ -394,6 +410,8 @@ export class MockLink implements Link {
       sessions: this.sessions,
       actions: q.has("empty") ? [] : this.seedFeed(),
       history: this.historyMsg(),
+      midi: this.midi,
+      files: [],
     };
     emit(hello);
     this.pushState();
@@ -687,10 +705,71 @@ export class MockLink implements Link {
 
     switch (name) {
       case "set_session": {
+        const said: string[] = [];
         const bpm = num("bpm");
-        if (bpm) song.bpm = clamp(bpm, 40, 220);
-        return { ok: true, result: `${song.bpm} bpm from the next bar`, detail: `${song.bpm} bpm`, label: "Tempo" };
+        if (bpm) {
+          song.bpm = clamp(bpm, 40, 220);
+          said.push(`${song.bpm} bpm`);
+        }
+        const key = str("key");
+        const mode = str("mode");
+        if (key || mode) {
+          const by = key ? ((pitchClass(key) - pitchClass(song.key) + 18) % 12) - 6 : 0;
+          if (key) song.key = key;
+          if (mode) song.mode = mode;
+          said.push(`${song.key} ${song.mode}`);
+          if (by) {
+            const names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+            song.progression = song.progression.map((s) => ({ ...s, chord: s.chord.replace(/^[A-G][#b]?/, (r) => names[(pitchClass(r) + by + 12) % 12]) }));
+            for (const t of Object.values(song.tracks)) {
+              if (t.role !== "drums" && t.role !== "percussion" && !t.gen) t.notes = t.notes.map((n) => ({ ...n, pitch: n.pitch + by }));
+            }
+          }
+        }
+        if (num("swing") !== undefined) {
+          song.swing = clamp(num("swing")!, 0, 0.5);
+          said.push(`swing ${Math.round(song.swing * 100)}%`);
+        }
+        if (Array.isArray(a.progression)) {
+          song.progression = (a.progression as SongState["progression"]).map((s) => ({ chord: s.chord, bars: s.bars || 1 }));
+          said.push(`chords ${song.progression.map((s) => s.chord).join(" ")}`);
+        }
+        if (key || mode || a.progression) {
+          for (const t of Object.values(song.tracks)) if (t.gen && t.role !== "drums" && t.role !== "percussion") t.notes = generate(song, t.role, t.gen, t.length_bars);
+        }
+        return { ok: true, result: said.join(", ") || "session unchanged", detail: said.join(" · "), label: "Session" };
       }
+
+      case "set_loop_length": {
+        const bars = clamp(Math.round(num("bars") ?? 4), 1, 32);
+        for (const t of Object.values(song.tracks)) {
+          if (t.patch.engine === "audio_loop") continue;
+          const out: NoteEvent[] = [];
+          for (let off = 0; off < bars; off += t.length_bars) for (const n of t.notes) if (n.beat + off * 4 < bars * 4) out.push({ ...n, beat: n.beat + off * 4 });
+          t.notes = out;
+          t.length_bars = bars;
+        }
+        return { ok: true, result: `the loop is ${bars} bars long`, detail: `${bars} bars`, label: "Loop length" };
+      }
+
+      case "fade": {
+        const kinds: Record<string, FadeInfo["kind"]> = { fade_in: "in", fade_out: "out", open_filter: "open", close_filter: "close", filter_sweep: "sweep", build_up: "build" };
+        const action = str("action") ?? "";
+        if (action === "stop") {
+          this.fades = [];
+          return { ok: true, result: "stopped the fade", detail: "" };
+        }
+        const kind = kinds[action];
+        if (!kind) return fail(`unknown fade '${action}'`);
+        const bars = clamp(Math.round(num("bars") ?? 4), 1, 32);
+        const ids = Array.isArray(a.track_ids) ? (a.track_ids as string[]) : [""];
+        const from = Math.floor(this.pos / 4) + 1;
+        this.fades = [...this.fades.filter((f) => !ids.includes(f.track)), ...ids.map((track) => ({ track, kind, bars, from }))];
+        return { ok: true, result: `${pretty(action)} over ${bars} bars`, detail: "" };
+      }
+
+      case "keep_played":
+        return fail("nothing was played on a keyboard yet");
 
       case "change_instrument_patch": {
         const t = find();
@@ -867,6 +946,18 @@ export class MockLink implements Link {
         }
         if (!sc) return fail(`scene ${slot} is empty`);
         if (action === "launch") {
+          const every = this.config.launch_bars;
+          const bar = Math.floor(this.pos / 4);
+          const wait = song.playing ? every - (bar % every) : 0;
+          if (this.queued?.slot === slot && !a.due) {
+            this.queued = null;
+            return { ok: true, result: `scene ${slot} is called off`, detail: "" };
+          }
+          if (wait > 1 && !a.due) {
+            this.queued = { slot, bar: bar + wait };
+            return { ok: true, result: `scene ${slot} comes in ${wait} bars from now`, detail: "" };
+          }
+          this.queued = null;
           for (const t of Object.values(song.tracks)) {
             const m = sc.tracks[t.id];
             if (!m) {
@@ -998,7 +1089,7 @@ export class MockLink implements Link {
     at(end + 1300, () => {
       this.takeTimers = [];
       if (kind === "calibrate") {
-        this.config = { ...this.config, latency_ms: 74 };
+        this.config = { ...this.config, latency_ms: 74, calibrated: true };
         this.emit({ type: "config", config: this.config });
         this.countdown({ ...base, phase: "done", beats_left: 0, progress: 1, message: "Latency set to 74 ms" });
         return;
@@ -1085,6 +1176,13 @@ export class MockLink implements Link {
           const fallback = msg.action === "vocal" ? 4 : 2;
           const bars = msg.bars === "loop" ? (msg.action === "vocal" && loopBars(this.song, msg.track_id)) || fallback : (msg.bars ?? fallback);
           this.startTake(msg.action, bars, msg.track_id);
+        } else if (msg.action === "record") {
+          if (this.recordingFrom === null) this.recordingFrom = Math.floor(this.pos / 4) + 1;
+          else {
+            this.recordingFrom = null;
+            this.emit({ type: "export", files: [{ name: "live-20260101-201500.wav", url: "#", kind: "live" }] });
+            this.toast("success", "Recorded. The WAV is in the export menu");
+          }
         } else if (msg.action === "cancel") this.cancelTake();
         break;
       case "starter": {
@@ -1182,6 +1280,31 @@ export class MockLink implements Link {
       case "calibrate":
         this.startTake("calibrate", 2);
         break;
+      case "midi":
+        if (msg.action === "learn") this.midi = { ...this.midi, learning: msg.target };
+        else if (msg.action === "forget") this.midi = { ...this.midi, map: Object.fromEntries(Object.entries(this.midi.map).filter(([, t]) => t !== msg.target)) };
+        else this.midi = { ...this.midi, armed: msg.target };
+        this.emit(this.midi);
+        if (this.midi.learning && msg.target) {
+          // somebody moves a control a moment later
+          const target = msg.target;
+          this.later(1600, () => {
+            if (this.midi.learning !== target) return;
+            this.midi = { ...this.midi, learning: null, map: { ...Object.fromEntries(Object.entries(this.midi.map).filter(([, t]) => t !== target)), [`cc:0:${20 + this.seq++}`]: target } };
+            this.emit(this.midi);
+          });
+        }
+        break;
+      case "api_key":
+        this.later(500, () => {
+          const ok = msg.key === "" || /^(sk-or-|AIza)/.test(msg.key);
+          if (ok) {
+            this.config = { ...this.config, has_api_key: msg.key !== "", key_source: msg.key ? "app" : null };
+            this.emit({ type: "config", config: this.config });
+          }
+          this.emit({ type: "key_result", ok, message: !ok ? "That does not look like a key. OpenRouter keys start with sk-or-, Google AI Studio keys with AIza." : msg.key ? "The key works" : "The key is gone from this computer" });
+        });
+        break;
       case "ai":
         this.toast("info", "Helium forgot the conversation so far.");
         break;
@@ -1227,6 +1350,12 @@ export class MockLink implements Link {
     if (song.playing) this.pos += (dt * song.bpm) / 60;
     const bar = Math.floor(this.pos / 4);
     const tracks = Object.values(song.tracks);
+    if (this.queued && bar >= this.queued.bar) {
+      const slot = this.queued.slot;
+      const res = this.runTool("scene", { action: "launch", slot, due: true });
+      if (res.ok) this.commit(res.label ?? "", res.detail, "scene");
+    }
+    this.fades = song.playing ? this.fades.filter((f) => this.pos / 4 < f.from + f.bars) : [];
 
     // the meters and the stage follow the notes that are really in each clip
     if (song.playing && this.pos > prev) {
@@ -1291,6 +1420,9 @@ export class MockLink implements Link {
       cpu: 0.18 + Math.random() * 0.04,
       underruns: 0,
       pending: false,
+      queued: this.queued ? { slot: this.queued.slot, bars: Math.max(1, this.queued.bar - bar) } : null,
+      fades: this.fades.map(({ from, ...f }) => ({ ...f, progress: clamp((this.pos / 4 - from) / f.bars, 0, 1) })),
+      live_rec: this.recordingFrom === null ? null : { on: this.pos / 4 >= this.recordingFrom, seconds: Math.max(0, ((this.pos - this.recordingFrom * 4) * 60) / song.bpm) },
     });
   }
 }

@@ -13,6 +13,8 @@ const MAX_GAIN = 1.5;
 
 interface Props {
   track: Track;
+  /** 1 = the top strip: M+1 mutes it, S+1 solos it */
+  number: number;
   midiAvailable: boolean;
   /** its inspector is showing */
   open: boolean;
@@ -21,7 +23,7 @@ interface Props {
   onToggle: (id: string) => void;
 }
 
-function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Props) {
+function TrackStripInner({ track, number, midiAvailable, open, audible, onToggle }: Props) {
   const color = roleColor(track.role);
   const catalog = useStore((s) => s.catalog);
   const [gain, setGain] = useState(track.gain);
@@ -31,6 +33,7 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
   const root = useRef<HTMLLIElement>(null);
   const level = useRef<HTMLDivElement>(null);
   const spine = useRef<HTMLSpanElement>(null);
+  const ride = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
 
   useEffect(() => {
@@ -53,6 +56,11 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
     // fast attack, slower fall: reads like a meter, not a flicker
     shown.current = raw > shown.current ? raw : shown.current + (raw - shown.current) * 0.3;
     const v = shown.current < 0.004 ? 0 : shown.current;
+    if (ride.current) {
+      // a fade or filter move in progress: a thin line fills up over the fader
+      const f = l.fades.find((x) => x.track === track.id || (x.track === "" && !track.muted));
+      ride.current.style.transform = `scaleX(${f ? Math.max(0.02, f.progress).toFixed(3) : 0})`;
+    }
     if (level.current) level.current.style.transform = `scaleX(${v.toFixed(3)})`;
     if (spine.current) {
       spine.current.style.opacity = (0.4 + v * 0.6).toFixed(2);
@@ -90,7 +98,10 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
       style={{ "--tint": color } as CSSProperties}
     >
       <div className="transition-opacity duration-200 data-[dim='1']:opacity-45" data-dim={audible ? "0" : "1"}>
-        <div className="flex h-[42px] items-center gap-2 pl-1 pr-1.5">
+        <div className="flex h-[42px] items-center gap-2 pr-1.5">
+          <span className="tnum -mr-1 w-[13px] shrink-0 text-right text-[10px] text-low" title={number < 10 ? `Hold M or S and press ${number}: mute or solo` : undefined}>
+            {number}
+          </span>
           <span ref={spine} className="h-7 w-[3px] shrink-0 rounded-full" style={{ background: color, opacity: 0.4 }} aria-hidden="true" />
           <div className="min-w-0 flex-1 leading-tight">
             <div className="flex items-center gap-1.5">
@@ -126,6 +137,7 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
             <div className="fader-groove">
               <div ref={level} className="fader-level" />
             </div>
+            <div ref={ride} className="fader-ride" />
             <div className="fader-gain" style={{ left: `${(gain / MAX_GAIN) * 100}%` }} />
             <input
               type="range"
@@ -157,7 +169,7 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
             style={{ "--on": "#ff8a9c" } as CSSProperties}
             aria-pressed={track.muted}
             aria-label={`Mute ${name}`}
-            title="Mute"
+            title={number < 10 ? `Mute (hold M, press ${number})` : "Mute"}
             onClick={() => mix({ muted: !track.muted }, true)}
           >
             M
@@ -168,7 +180,7 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
             style={{ "--on": "#ffd45e" } as CSSProperties}
             aria-pressed={track.solo}
             aria-label={`Solo ${name}`}
-            title="Solo"
+            title={number < 10 ? `Solo (hold S, press ${number})` : "Solo"}
             onClick={() => mix({ solo: !track.solo }, true)}
           >
             S
@@ -185,7 +197,7 @@ function TrackStripInner({ track, midiAvailable, open, audible, onToggle }: Prop
           </button>
         </div>
 
-        <div className="flex items-center gap-2 pb-1.5 pl-[15px] pr-2">
+        <div className="flex items-center gap-2 pb-1.5 pl-[24px] pr-2">
           <ClipLane notes={track.notes} bars={track.length_bars} color={color} audio={isLoop} drums={drums} label={laneLabel} />
           <span className="tnum w-[38px] shrink-0 text-right text-[10.5px] text-low">{barsText}</span>
         </div>

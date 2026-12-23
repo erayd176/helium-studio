@@ -1,8 +1,8 @@
 // 30 Hz telemetry lives here, outside React. The 3D stage reads it inside useFrame;
 // HUD meters subscribe and write straight to the DOM.
 
-import { useEffect, useRef } from "react";
-import type { Telemetry, Trigger } from "../types";
+import { useEffect, useRef, useState } from "react";
+import type { FadeInfo, Telemetry, Trigger } from "../types";
 
 export interface Live {
   /** performance.now() when the last frame arrived */
@@ -22,7 +22,12 @@ export interface Live {
   cpu: number;
   underruns: number;
   pending: boolean;
+  queued: { slot: string; bars: number } | null;
+  fades: FadeInfo[];
+  liveRec: { on: boolean; seconds: number } | null;
 }
+
+const NO_FADES: FadeInfo[] = [];
 
 export const live: Live = {
   t: 0,
@@ -41,6 +46,9 @@ export const live: Live = {
   cpu: 0,
   underruns: 0,
   pending: false,
+  queued: null,
+  fades: NO_FADES,
+  liveRec: null,
 };
 
 /** Note-ons waiting for the stage to pick them up (drained once per rendered frame). */
@@ -68,6 +76,9 @@ export function pushTelemetry(m: Telemetry): void {
   live.cpu = m.cpu ?? 0;
   live.underruns = m.underruns ?? 0;
   live.pending = !!m.pending;
+  live.queued = m.queued ?? null;
+  live.fades = m.fades?.length ? m.fades : NO_FADES;
+  live.liveRec = m.live_rec ?? null;
   const tr = m.triggers;
   if (tr && tr.length) {
     for (let i = 0; i < tr.length && triggerQueue.length < MAX_QUEUE; i++) triggerQueue.push(tr[i]);
@@ -82,6 +93,10 @@ export function resetLive(): void {
   live.bands.fill(0);
   live.duck = 0;
   live.mic = 0;
+  live.pending = false;
+  live.queued = null;
+  live.fades = NO_FADES;
+  live.liveRec = null;
   triggerQueue.length = 0;
   listeners.forEach((l) => l(live));
 }
@@ -107,4 +122,12 @@ export function useTelemetry(fn: Listener): void {
     ref.current(live);
     return off;
   }, []);
+}
+
+/** A value from telemetry as React state. It re-renders only when `read` returns something new,
+ *  so read a string, number or boolean, never a fresh object. */
+export function useLive<T extends string | number | boolean | null>(read: (l: Live) => T): T {
+  const [v, setV] = useState<T>(() => read(live));
+  useTelemetry((l) => setV(read(l)));
+  return v;
 }

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { CommandFeed, PromptBox, focusPrompt } from "./components/CommandHUD";
+import { CalibrateAsk } from "./components/CalibrateAsk";
 import { CountdownOverlay } from "./components/CountdownOverlay";
 import { EmptyState } from "./components/EmptyState";
 import { FeedIcon, TracksIcon } from "./components/icons";
+import { Key, KeysHelp } from "./components/KeysHelp";
 import { Mixer } from "./components/Mixer";
 import { Banners, Toasts } from "./components/Notices";
 import { SoundBrowser } from "./components/SoundBrowser";
@@ -14,7 +16,9 @@ import { useStudioWS } from "./hooks/useStudioWS";
 import { stopMic } from "./lib/mic";
 import { cancelAll, pttDown, pttUp, quickTake, talkTap } from "./lib/ptt";
 import { sceneKey } from "./lib/scenes";
-import { useStore } from "./lib/store";
+import { getState, setState, toast, useStore } from "./lib/store";
+import { toggleStrip } from "./lib/strips";
+import { tap } from "./lib/tap";
 
 type Sheet = "tracks" | "feed" | null;
 
@@ -32,11 +36,13 @@ function isTyping(el: EventTarget | null): boolean {
 /**
  * Global keys. Voice: hold space = talk, T = tap to talk hands free. Takes, each into a new
  * track: H = hum a melody, B = beatbox a beat, V = sing a loop (shift doubles the length).
- * 1-8 = launch a scene, shift+1-8 = save one. Esc = cancel. Also / or Enter = type,
- * P = play/stop, Ctrl/Cmd+Z = undo. Single keys stay quiet while a menu or dialog has focus.
+ * 1-8 = launch a scene, shift+1-8 = save one, M or S held + 1-9 = mute or solo that strip.
+ * R = record the performance, G = tap tempo, C = metronome. Esc = cancel. Also / or Enter = type,
+ * P = play/stop, Ctrl/Cmd+Z = undo, ? = the whole list. Single keys stay quiet while a menu or dialog has focus.
  */
 function useStudioKeys(send: ReturnType<typeof useStudioWS>["send"]) {
   useEffect(() => {
+    let strip: "mute" | "solo" | null = null; // M or S is down: the next digit names a strip
     const down = (e: KeyboardEvent) => {
       const typing = isTyping(e.target);
       const mod = e.metaKey || e.ctrlKey;
@@ -83,6 +89,24 @@ function useStudioKeys(send: ReturnType<typeof useStudioWS>["send"]) {
       } else if (e.key.toLowerCase() === "v") {
         e.preventDefault();
         quickTake("vocal", e.shiftKey ? 8 : 4);
+      } else if (e.key.toLowerCase() === "m") {
+        strip = "mute";
+      } else if (e.key.toLowerCase() === "s") {
+        strip = "solo";
+      } else if (e.key.toLowerCase() === "r") {
+        send({ type: "hotkey", action: "record" });
+      } else if (e.key.toLowerCase() === "g") {
+        tap();
+      } else if (e.key.toLowerCase() === "c") {
+        const on = !getState().config?.metronome;
+        send({ type: "setting", key: "metronome", value: on });
+        toast("info", on ? "Metronome on. It stays out of live recordings, C turns it off." : "Metronome off.");
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setState({ keysOpen: true });
+      } else if (strip && /^Digit[1-9]$/.test(e.code)) {
+        e.preventDefault();
+        toggleStrip(Number(e.code.slice(5)), strip);
       } else if (/^Digit[1-8]$/.test(e.code)) {
         // e.code, not e.key: with shift held the key is "!" or "@", and it differs per layout
         e.preventDefault();
@@ -94,10 +118,15 @@ function useStudioKeys(send: ReturnType<typeof useStudioWS>["send"]) {
         if (!isTyping(e.target)) e.preventDefault();
         pttUp();
       }
+      const k = e.key.toLowerCase();
+      if ((k === "m" && strip === "mute") || (k === "s" && strip === "solo")) strip = null;
     };
-    const drop = () => pttUp(true);
+    const drop = () => {
+      strip = null;
+      pttUp(true);
+    };
     const hidden = () => {
-      if (document.hidden) pttUp(true);
+      if (document.hidden) drop();
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -112,14 +141,7 @@ function useStudioKeys(send: ReturnType<typeof useStudioWS>["send"]) {
   }, [send]);
 }
 
-function Key({ children }: { children: string }) {
-  return (
-    <kbd className="rounded-[6px] border border-white/15 bg-white/[0.05] px-1.5 py-px font-sans text-[11px] text-mid">{children}</kbd>
-  );
-}
-
 function Hints() {
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   return (
     <p className="m-0 flex max-w-[452px] flex-wrap items-center justify-center gap-x-4 gap-y-1.5 whitespace-nowrap text-[12px] text-low">
       <span className="flex items-center gap-1.5" title="Hold space, say what you want, let go">
@@ -137,21 +159,19 @@ function Hints() {
       <span className="flex items-center gap-1.5" title="Count-in, then sing a 4 bar loop on a new track. Shift+V for 8 bars, Alt+V for as long as the loop that is playing.">
         <Key>V</Key> sing a loop
       </span>
-      <span className="flex items-center gap-1.5" title="1 to 8 launch a scene on the next bar. With shift, save what is playing as that scene.">
+      <span className="flex items-center gap-1.5" title="1 to 8 launch a scene. With shift, save what is playing as that scene.">
         <Key>1–8</Key> scenes
       </span>
-      <span className="flex items-center gap-1.5">
-        <Key>/</Key> type
+      <span className="flex items-center gap-1.5" title="Records what the room hears to a WAV, from the next bar">
+        <Key>R</Key> record live
       </span>
-      <span className="flex items-center gap-1.5">
-        <Key>P</Key> play or stop
-      </span>
-      <span className="flex items-center gap-1.5">
-        <Key>{mac ? "⌘Z" : "Ctrl Z"}</Key> undo
-      </span>
-      <span className="flex items-center gap-1.5">
-        <Key>esc</Key> cancel
-      </span>
+      <button
+        type="button"
+        className="pointer-events-auto flex items-center gap-1.5 border-none bg-transparent p-0 text-[12px] text-low transition-colors hover:text-glow"
+        onClick={() => setState({ keysOpen: true })}
+      >
+        <Key>?</Key> all keys
+      </button>
     </p>
   );
 }
@@ -229,6 +249,8 @@ export default function App() {
       <Toasts />
       <CountdownOverlay />
       <SoundBrowser />
+      <CalibrateAsk />
+      <KeysHelp />
 
       {wide ? (
         <>
@@ -250,7 +272,7 @@ export default function App() {
       )}
 
       {showEmpty && (
-        <div className="pointer-events-none absolute inset-x-3 z-10" style={{ bottom: `calc(var(--safe-b) + ${wide ? 300 : 216}px)` }}>
+        <div className="pointer-events-none absolute inset-x-3 z-10" style={{ bottom: `calc(var(--safe-b) + ${wide ? 268 : 216}px)` }}>
           <EmptyState />
         </div>
       )}

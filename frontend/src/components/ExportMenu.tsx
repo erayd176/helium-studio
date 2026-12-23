@@ -3,6 +3,7 @@ import { useStore } from "../lib/store";
 import { send } from "../lib/studio";
 import { DownloadIcon, ExportIcon } from "./icons";
 import { Popover } from "./Popover";
+import { toggleRecording, useRecording } from "./RecordButton";
 
 const FORMATS = [
   { id: "mix", label: "Mix", hint: "one stereo WAV" },
@@ -11,13 +12,14 @@ const FORMATS = [
   { id: "all", label: "Everything", hint: "mix, stems and MIDI" },
 ] as const;
 
-const KIND: Record<string, string> = { mix: "mix", stem: "stem", midi: "MIDI", session: "session" };
+const KIND: Record<string, string> = { mix: "mix", stem: "stem", midi: "MIDI", session: "session", live: "live" };
 
 export function ExportBody() {
   const files = useStore((s) => s.exports);
   const rev = useStore((s) => s.exportsRev);
   const hasTracks = useStore((s) => !!s.song && Object.keys(s.song.tracks).length > 0);
   const [busy, setBusy] = useState<string | null>(null);
+  const rec = useRecording();
 
   useEffect(() => setBusy(null), [rev]);
   useEffect(() => {
@@ -47,6 +49,10 @@ export function ExportBody() {
           </button>
         ))}
       </div>
+      <button type="button" className={`btn mt-2 h-auto w-full flex-col items-start gap-0 py-2 text-left ${rec ? "!border-err/50 !bg-err/15" : ""}`} aria-pressed={!!rec} onClick={toggleRecording}>
+        <span>{rec === "waiting" ? "Ready, starts with the next bar" : rec ? `Recording ${rec}. Stop` : "Record live"}</span>
+        <span className="text-[11.5px] font-normal text-low">everything you do from now on, as one WAV</span>
+      </button>
       {!hasTracks && <p className="mb-0 mt-3 text-[12.5px] text-low">Nothing to export yet. Add a track first.</p>}
       {files.length > 0 && (
         <ul className="m-0 mt-3 list-none space-y-1 border-t border-white/10 p-0 pt-3">

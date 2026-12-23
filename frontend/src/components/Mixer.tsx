@@ -3,9 +3,12 @@ import { useTelemetry } from "../lib/live";
 import { loopBars } from "../lib/loop";
 import { quickTake } from "../lib/ptt";
 import { setState, useStore } from "../lib/store";
+import { groupTracks } from "../lib/strips";
 import type { Track } from "../types";
 import { ChevronIcon, PlusIcon } from "./icons";
 import { MenuButton } from "./Menu";
+import { KeyboardRow } from "./MidiPanel";
+import { LoopLength } from "./SongPanel";
 import { TrackStrip } from "./TrackStrip";
 
 function MasterMeter() {
@@ -60,14 +63,13 @@ export function Mixer({ sheet = false }: { sheet?: boolean }) {
 
   const tracks = song ? Object.values(song.tracks) : [];
   const anySolo = tracks.some((t) => t.solo);
-  const band = tracks.filter((t) => t.role !== "vocal" && !t.origin);
-  const hummed = tracks.filter((t) => t.role !== "vocal" && !!t.origin);
-  const voice = tracks.filter((t) => t.role === "vocal");
+  const { band, hummed, voice } = groupTracks(song);
+  const order = [...band, ...hummed, ...voice].map((t) => t.id);
   const loopLen = loopBars(song);
   const open = sheet || !collapsed;
 
   const strip = (t: Track) => (
-    <TrackStrip key={t.id} track={t} midiAvailable={midi} open={openId === t.id} audible={!t.muted && (!anySolo || t.solo)} onToggle={toggle} />
+    <TrackStrip key={t.id} track={t} number={order.indexOf(t.id) + 1} midiAvailable={midi} open={openId === t.id} audible={!t.muted && (!anySolo || t.solo)} onToggle={toggle} />
   );
 
   return (
@@ -82,6 +84,12 @@ export function Mixer({ sheet = false }: { sheet?: boolean }) {
         <h2 className="m-0 text-[13px] font-semibold text-hi">Tracks</h2>
         <span className="tnum text-[12px] text-low">{tracks.length}</span>
         <span className="flex-1" />
+        {tracks.length > 0 && (
+          <label className="flex items-center gap-1.5 text-[12px] text-low" title="Length of the whole loop: shorter parts repeat, longer ones are cut">
+            Loop
+            <LoopLength className="!h-6 !w-[84px]" />
+          </label>
+        )}
         <MasterMeter />
         {!sheet && (
           <button
@@ -165,6 +173,7 @@ export function Mixer({ sheet = false }: { sheet?: boolean }) {
           </Group>
         </div>
       )}
+      {open && <KeyboardRow />}
     </section>
   );
 }

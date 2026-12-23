@@ -3,13 +3,15 @@ import { useTelemetry } from "../lib/live";
 import { useStore } from "../lib/store";
 import { send } from "../lib/studio";
 import { chordColor } from "../lib/theme";
-import type { ChordSlot } from "../types";
+import { ChordStrip } from "./ChordStrip";
 import { ExportBody, ExportMenu } from "./ExportMenu";
 import { MoreIcon, PlayIcon, RedoIcon, StopIcon, UndoIcon } from "./icons";
 import { Popover } from "./Popover";
+import { RecordButton } from "./RecordButton";
 import { Scenes } from "./Scenes";
 import { SessionBody, SessionMenu } from "./SessionMenu";
 import { SettingsBody, SettingsPanel } from "./SettingsPanel";
+import { KeyButton, SongBody } from "./SongPanel";
 
 function Brand({ compact }: { compact: boolean }) {
   return (
@@ -37,6 +39,7 @@ function BpmField({ bpm }: { bpm: number }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const tapped = useStore((s) => s.tapBpm);
   useEffect(() => {
     if (editing) input.current?.select();
   }, [editing]);
@@ -67,14 +70,14 @@ function BpmField({ bpm }: { bpm: number }) {
         <button
           type="button"
           className="display tnum rounded-md border-none bg-transparent p-0 text-[22px] leading-none text-hi hover:text-glow"
-          title="Change tempo"
+          title="Change tempo, or tap it with G"
           aria-label={`Tempo ${Math.round(bpm)} beats per minute. Change`}
           onClick={() => {
             setText(String(Math.round(bpm * 10) / 10));
             setEditing(true);
           }}
         >
-          {Math.round(bpm * 10) / 10}
+          {tapped ?? Math.round(bpm * 10) / 10}
         </button>
       )}
       <span className="text-[12px] text-low">bpm</span>
@@ -143,75 +146,11 @@ function Pulse({ showChord }: { showChord: boolean }) {
             className="lamp-blink absolute left-0 top-full whitespace-nowrap pt-0.5 text-[11px] text-glow"
             style={{ visibility: "hidden" }}
           >
-            lands next bar
+            on the next bar
           </span>
         </span>
       </div>
     </>
-  );
-}
-
-/** Progression as a bar line: each chord is as wide as it is long, with a moving playhead. */
-function ProgressionStrip({ progression }: { progression: ChordSlot[] }) {
-  const root = useRef<HTMLDivElement>(null);
-  const head = useRef<HTMLDivElement>(null);
-  const total = progression.reduce((a, s) => a + s.bars, 0) || 1;
-  const active = useRef(-1);
-
-  useTelemetry((l) => {
-    if (!root.current || !head.current) return;
-    if (!l.playing) {
-      head.current.style.opacity = "0";
-      if (active.current !== -1) {
-        active.current = -1;
-        root.current.querySelectorAll<HTMLElement>("[data-slot]").forEach((el) => (el.dataset.on = "0"));
-      }
-      return;
-    }
-    const at = (l.pos / 4) % total;
-    head.current.style.opacity = "1";
-    head.current.style.left = `${(at / total) * 100}%`;
-    let acc = 0;
-    let idx = 0;
-    for (let i = 0; i < progression.length; i++) {
-      acc += progression[i].bars;
-      if (at < acc) {
-        idx = i;
-        break;
-      }
-    }
-    if (idx !== active.current) {
-      active.current = idx;
-      root.current.querySelectorAll<HTMLElement>("[data-slot]").forEach((el, i) => (el.dataset.on = i === idx ? "1" : "0"));
-    }
-  });
-
-  if (!progression.length) return null;
-  return (
-    <div ref={root} className="pointer-events-auto relative mx-auto mt-2 flex w-full max-w-[460px] gap-[3px]" aria-label="Chord progression">
-      {progression.map((s, i) => {
-        const col = chordColor(s.chord);
-        return (
-          <div
-            key={`${i}-${s.chord}`}
-            data-slot
-            data-on="0"
-            title={`${s.chord}, ${s.bars} ${s.bars === 1 ? "bar" : "bars"}`}
-            className="glass group relative h-[26px] min-w-0 overflow-hidden rounded-[8px] text-center text-[12px] leading-[24px] text-mid transition-colors data-[on='1']:text-hi"
-            style={{ flexGrow: s.bars, flexBasis: 0, ["--q" as string]: col }}
-          >
-            <span className="absolute inset-0 opacity-0 transition-opacity duration-150 group-data-[on='1']:opacity-100" style={{ background: `linear-gradient(180deg, color-mix(in srgb, ${col} 30%, transparent), color-mix(in srgb, ${col} 10%, transparent))` }} />
-            <span className="absolute inset-x-0 bottom-0 h-[2px] opacity-40 group-data-[on='1']:opacity-100" style={{ background: col }} />
-            <span className="relative truncate px-1 font-medium">{s.chord}</span>
-          </div>
-        );
-      })}
-      <div
-        ref={head}
-        className="pointer-events-none absolute -bottom-[3px] -top-[3px] w-[2px] -translate-x-1/2 rounded-full bg-hi opacity-0 shadow-[0_0_8px_1px_rgba(255,255,255,0.7)]"
-        style={{ transition: "left 60ms linear, opacity 200ms" }}
-      />
-    </div>
   );
 }
 
@@ -231,11 +170,12 @@ function Transport({ compact }: { compact: boolean }) {
       >
         {playing ? <StopIcon size={20} /> : <PlayIcon size={20} />}
       </button>
+      {!compact && <RecordButton />}
       <BpmField bpm={song?.bpm ?? 120} />
       {!compact && (
         <>
           <span className="h-5 w-px bg-white/10" aria-hidden="true" />
-          <span className="whitespace-nowrap text-[13px] text-mid">{song ? `${song.key} ${song.mode}` : "no key yet"}</span>
+          <KeyButton />
         </>
       )}
       <span className="h-5 w-px bg-white/10" aria-hidden="true" />
@@ -283,16 +223,17 @@ function UndoRedo({ only }: { only?: "undo" }) {
 }
 
 const MORE_TABS = [
+  { id: "song", label: "Song" },
   { id: "settings", label: "Settings" },
   { id: "export", label: "Export" },
   { id: "sessions", label: "Sessions" },
 ] as const;
 
-/** Small screens: the three panels share one popover instead of three buttons. */
+/** Small screens: the four panels share one popover instead of three buttons. */
 function MoreMenu() {
-  const [tab, setTab] = useState<(typeof MORE_TABS)[number]["id"]>("settings");
+  const [tab, setTab] = useState<(typeof MORE_TABS)[number]["id"]>("song");
   return (
-    <Popover label="Settings, export and sessions" icon={<MoreIcon />} width={348}>
+    <Popover label="Song, settings, export and sessions" icon={<MoreIcon />} width={348}>
       {(close) => (
         <div>
           <div className="seg mb-4" role="group" aria-label="Section">
@@ -302,7 +243,7 @@ function MoreMenu() {
               </button>
             ))}
           </div>
-          {tab === "export" ? <ExportBody /> : tab === "sessions" ? <SessionBody close={close} /> : <SettingsBody />}
+          {tab === "song" ? <SongBody /> : tab === "export" ? <ExportBody /> : tab === "sessions" ? <SessionBody close={close} /> : <SettingsBody />}
           <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2 text-[12.5px] text-low">
             <span>History</span>
             <span className="flex">
@@ -341,7 +282,6 @@ function Utilities({ compact }: { compact: boolean }) {
 }
 
 export function TopBar({ compact, narrow }: { compact: boolean; narrow: boolean }) {
-  const progression = useStore((s) => s.song?.progression);
   return (
     <header
       className="pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-3 sm:px-5 lg:grid-cols-[1fr_auto_1fr]"
@@ -354,11 +294,9 @@ export function TopBar({ compact, narrow }: { compact: boolean; narrow: boolean 
       <Utilities compact={narrow} />
       {/* the row spans the screen but only the strips themselves take clicks: panels live beside them */}
       <div className="col-span-3">
-        <ProgressionStrip progression={progression ?? EMPTY} />
+        <ChordStrip />
         <Scenes />
       </div>
     </header>
   );
 }
-
-const EMPTY: ChordSlot[] = [];

@@ -129,6 +129,8 @@ export interface Track {
   solo: boolean;
   midi_out: boolean;
   gen: GenRecipe | null;
+  /** semitones a sung loop was moved by key changes since it was recorded */
+  transpose?: number;
   /** server-computed, read-only: the effective value of every EngineInfo.params key for this
    *  track (preset default merged with patch.params). Use it to position the inspector controls. */
   patch_view?: Record<string, number | string | boolean>;
@@ -185,6 +187,17 @@ export interface StudioConfig {
   sf2: string | null;
   midi_out: boolean;
   master_gain: number;
+  /** scenes wait for the next 1, 2, 4 or 8 bars */
+  launch_bars: number;
+  /** one audio block of reserve instead of several: for playing on a keyboard */
+  low_delay: boolean;
+  metronome: boolean;
+  /** where the model key comes from: typed into the app, or set in the environment / .env */
+  key_source: "app" | "env" | null;
+  /** the recording delay was measured (or waved through) for the devices in use */
+  calibrated: boolean;
+  /** folder with sessions, takes and exports */
+  data_dir: string;
 }
 
 export interface Starter {
@@ -281,6 +294,19 @@ export interface Hello {
   /** recent commands (this run and the tail of earlier ones), oldest first */
   actions?: AiAction[];
   history?: HistoryMsg;
+  midi?: MidiMsg;
+  /** files made since the studio started */
+  files?: ExportFile[];
+}
+
+/** A move over several bars. */
+export interface FadeInfo {
+  /** "" = the whole mix */
+  track: string;
+  kind: "in" | "out" | "open" | "close" | "sweep" | "build";
+  bars: number;
+  /** 0..1, 0 while it waits for its bar line */
+  progress: number;
 }
 
 export interface Trigger {
@@ -307,6 +333,11 @@ export interface Telemetry {
   cpu: number;
   underruns: number;
   pending: boolean;
+  /** a scene that waits for its bar */
+  queued?: { slot: string; bars: number } | null;
+  fades?: FadeInfo[];
+  /** the performance being recorded; on = false while it waits for the bar line */
+  live_rec?: { on: boolean; seconds: number } | null;
 }
 
 export interface StateMsg {
@@ -386,7 +417,7 @@ export interface ToastMsg {
 export interface ExportFile {
   name: string;
   url: string;
-  kind: "mix" | "stem" | "midi" | "session";
+  kind: "mix" | "stem" | "midi" | "session" | "live";
 }
 
 export interface ExportMsg {
@@ -410,12 +441,43 @@ export interface PttStateMsg {
   hands_free: boolean;
 }
 
+/** Controllers and keyboards that are plugged in, and what their controls do. */
+export interface MidiMsg {
+  type: "midi";
+  inputs: string[];
+  /** "cc:0:7" or "note:9:36" → target */
+  map: Record<string, string>;
+  /** the target that waits for a control to be moved */
+  learning: string | null;
+  /** the track a keyboard plays; null = the newest part */
+  armed: string | null;
+}
+
+export interface KeyResultMsg {
+  type: "key_result";
+  ok: boolean;
+  message: string;
+}
+
 export interface AiCancelMsg {
   type: "ai_cancel";
   id: string;
 }
 
-export type HotkeyAction = "talk" | "hum" | "vocal" | "beatbox" | "sample" | "cancel" | "play" | "stop" | "toggle" | "undo" | "redo";
+export type HotkeyAction =
+  | "talk"
+  | "hum"
+  | "vocal"
+  | "beatbox"
+  | "sample"
+  | "cancel"
+  | "play"
+  | "stop"
+  | "toggle"
+  | "undo"
+  | "redo"
+  | "record"
+  | "metronome";
 
 export type ServerMsg =
   | PttStateMsg
@@ -429,11 +491,22 @@ export type ServerMsg =
   | ExportMsg
   | SessionsMsg
   | HistoryMsg
+  | MidiMsg
+  | KeyResultMsg
   | ConfigMsg;
 
 // ------------------------------------------------------------------ client → server
 
-export type SettingKey = "latency_ms" | "mic_source" | "master_gain" | "input_device" | "output_device";
+export type SettingKey =
+  | "latency_ms"
+  | "mic_source"
+  | "master_gain"
+  | "input_device"
+  | "output_device"
+  | "launch_bars"
+  | "low_delay"
+  | "metronome"
+  | "calibrated";
 
 export type ClientMsg =
   | { type: "ptt"; action: "start" | "stop" | "cancel" | "toggle" }
@@ -458,5 +531,10 @@ export type ClientMsg =
   | { type: "setting"; key: SettingKey; value: unknown }
   | { type: "session"; action: "new" | "save" | "load"; name?: string }
   | { type: "calibrate" }
+  /** learn: the next control that moves drives `target` (null = stop waiting). arm: the track a
+   *  keyboard plays. Targets: fader:1-32, mute:n, solo:n, scene:1-8, master, play, record, talk, metronome */
+  | { type: "midi"; action: "learn" | "forget" | "arm"; target: string | null }
+  /** checks the key with its service and keeps it on this computer; "" forgets it */
+  | { type: "api_key"; key: string }
   | { type: "ai"; action: "reset" }
   | { type: "mic_format"; sample_rate: number };

@@ -105,6 +105,8 @@ export function handleServerMessage(msg: ServerMsg): void {
         actions: msg.actions ? msg.actions.slice(-MAX_ACTIONS) : s.actions,
         history: msg.history ? (msg.history.entries ?? []) : s.history,
         historyIndex: msg.history ? (msg.history.index ?? 0) : s.historyIndex,
+        midi: msg.midi ?? s.midi,
+        exports: msg.files ?? s.exports,
       }));
       break;
     case "history":
@@ -112,6 +114,13 @@ export function handleServerMessage(msg: ServerMsg): void {
       break;
     case "config":
       setState({ config: msg.config });
+      break;
+    case "midi":
+      setState({ midi: msg });
+      break;
+    case "key_result":
+      setState({ keyResult: { ok: msg.ok, message: msg.message } });
+      if (msg.ok) toast("success", msg.message);
       break;
     case "countdown":
       setCountdown(msg);

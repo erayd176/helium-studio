@@ -3,6 +3,9 @@
 @import "@fontsource-variable/martian-mono/wdth.css";
 @import "tailwindcss";
 
+/* laptop screens with little height */
+@custom-variant short (@media (max-height: 800px));
+
 /*
   Helium Studio tokens.
   Palette is taken from the thing the product is named after: a helium discharge tube.
@@ -350,6 +353,18 @@ input[type="range"].slider::-moz-range-thumb {
   border-radius: 2px;
   background: var(--color-hi);
   box-shadow: 0 0 0 3px rgba(7, 6, 13, 0.55);
+  pointer-events: none;
+}
+.fader-ride {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 2px;
+  border-radius: 1px;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--color-glow);
   pointer-events: none;
 }
 .fader input[type="range"] {
@@ -780,6 +795,15 @@ select.field-sm {
     color 0.14s,
     border-color 0.14s,
     box-shadow 0.14s;
+}
+.pad-tool {
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  color: var(--color-low);
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 .pad:hover {
   color: var(--color-mid);

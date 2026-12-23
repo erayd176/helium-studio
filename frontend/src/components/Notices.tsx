@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { dismissToast, useStore } from "../lib/store";
+import { KeyForm, KeyLinks } from "./ApiKey";
 import { CloseIcon } from "./icons";
 
 const TONE: Record<string, string> = {
@@ -31,6 +32,8 @@ export function Toasts() {
 export function Banners() {
   const conn = useStore((s) => s.conn);
   const config = useStore((s) => s.config);
+  // with an empty studio the start screen asks for the key itself
+  const empty = useStore((s) => !!s.song && Object.keys(s.song.tracks).length === 0);
   const [slow, setSlow] = useState(false);
 
   // Don't flash "reconnecting" during the first half second of a normal page load.
@@ -57,14 +60,15 @@ export function Banners() {
     if (!config.audio_ok) {
       items.push({ tone: "bg-err", text: <>No audio output. Pick an output device in settings, or check that another app isn't holding it.</> });
     }
-    if (!config.has_api_key) {
+    if (!config.has_api_key && !empty) {
       items.push({
         tone: "bg-warn",
         text: (
           <>
-            Voice and typed commands need a key. Add <code className="mono selectable text-[12px] text-hi">OPENROUTER_API_KEY</code> or{" "}
-            <code className="mono selectable text-[12px] text-hi">GEMINI_API_KEY</code> to{" "}
-            <code className="mono selectable text-[12px] text-hi">backend/.env</code> and restart. Starters and the mixer work without it.
+            To talk to Helium, paste a key from <KeyLinks />. Without one, starters, the mixer and plain commands such as “mute the bass” still work.
+            <span className="mt-2 block">
+              <KeyForm />
+            </span>
           </>
         ),
       });
@@ -74,9 +78,9 @@ export function Banners() {
   return (
     <div className="pointer-events-none absolute inset-x-3 top-[158px] z-20 flex flex-col items-center gap-2 lg:top-[150px]">
       {items.map((b, i) => (
-        <div key={i} className="glass-strong pointer-events-auto flex max-w-[620px] items-start gap-3 rounded-[14px] px-4 py-2.5" role="alert">
+        <div key={i} className="glass-strong pointer-events-auto flex max-w-[620px] lg:max-w-[460px] items-start gap-3 rounded-[14px] px-4 py-2.5" role="alert">
           <i className={`mt-[7px] block h-1.5 w-1.5 shrink-0 rounded-full ${b.tone}`} aria-hidden="true" />
-          <p className="m-0 text-[13px] leading-snug text-mid">{b.text}</p>
+          <div className="m-0 text-[13px] leading-snug text-mid">{b.text}</div>
         </div>
       ))}
     </div>

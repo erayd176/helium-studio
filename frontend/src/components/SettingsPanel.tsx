@@ -3,7 +3,9 @@ import { startMic, stopMic } from "../lib/mic";
 import { useStore } from "../lib/store";
 import { send } from "../lib/studio";
 import type { DeviceInfo, MicSourceSetting, SettingKey } from "../types";
+import { KeyForm, KeyLinks } from "./ApiKey";
 import { SettingsIcon } from "./icons";
+import { MidiPanel } from "./MidiPanel";
 import { Popover } from "./Popover";
 
 function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
@@ -123,7 +125,8 @@ export function SettingsBody() {
             Calibrate
           </button>
           <span className="text-[12px] leading-snug text-low">
-            Plays a click and listens for it. On headphones, clap along instead.
+            {config.calibrated ? "Measured for these devices. " : "Not measured for these devices yet. "}
+            It plays a click and listens. On headphones, clap along instead.
           </span>
         </div>
       </Row>
@@ -165,13 +168,32 @@ export function SettingsBody() {
         </Row>
       )}
 
+      <Row label="MIDI" hint={config.midi_out ? "output is on" : "no output"}>
+        <MidiPanel />
+      </Row>
+
+      <Row label="Model key" hint={config.key_source === "app" ? "kept on this computer" : config.key_source === "env" ? "set outside the app" : "none yet"}>
+        <KeyForm label={config.has_api_key ? "Replace" : "Save"} />
+        <p className="mb-0 mt-1.5 text-[12px] leading-snug text-low">
+          {config.key_source === "app" ? (
+            <button type="button" className="border-none bg-transparent p-0 text-[12px] text-mid underline underline-offset-2 hover:text-hi" onClick={() => send({ type: "api_key", key: "" })}>
+              Remove the key from this computer
+            </button>
+          ) : (
+            <>
+              From <KeyLinks />. It is stored on this computer only.
+            </>
+          )}
+        </p>
+      </Row>
+
       <Row label="Helium" hint={config.model}>
         <div className="flex items-center gap-3">
           <button type="button" className="btn" onClick={() => send({ type: "ai", action: "reset" })}>
             Forget conversation
           </button>
           <span className="text-[12px] leading-snug text-low">
-            {config.has_api_key ? "Starts the next command with a clean memory." : "No API key set."}
+            {config.has_api_key ? "Starts the next command with a clean memory." : "Needs a model key first."}
           </span>
         </div>
       </Row>
@@ -181,7 +203,7 @@ export function SettingsBody() {
         <br />
         SoundFont: {config.sf2 ?? "none"}
         <br />
-        MIDI out: {config.midi_out ? "available" : "not available"}
+        Your files: {config.data_dir}
         {version ? (
           <>
             <br />

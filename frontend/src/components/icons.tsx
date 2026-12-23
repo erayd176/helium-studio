@@ -183,3 +183,9 @@ export const FlagIcon = (p: P) => (
     <path d="M7 20V5M7 5.500h9.500l-2 3.500 2 3.500H7" />
   </Svg>
 );
+export const RampIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4.5 17.500 16 7v10.500Z" />
+    <path d="M19.500 7v10.500" />
+  </Svg>
+);

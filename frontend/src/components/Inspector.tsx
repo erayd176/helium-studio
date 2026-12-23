@@ -10,6 +10,7 @@ import { titled } from "../lib/theme";
 import type { FXConfig, ParamSpec, Track, VocalConfig } from "../types";
 import { BeatSelect, ParamSlider, Row, Section, Segmented, Select, Stepper, Switch, hz, pct, secs, signed } from "./controls";
 import { DiceIcon } from "./icons";
+import { TrackMoves } from "./Moves";
 
 export type InspectorTab = "sound" | "line" | "fx" | "voice";
 
@@ -168,7 +169,7 @@ function SoundTab({ track }: { track: Track }) {
 
 // ------------------------------------------------------------------ line
 
-const LENGTHS = [1, 2, 4, 8, 16];
+const LENGTHS = [1, 2, 4, 8, 12, 16, 24, 32];
 const GRIDS: [number, string][] = [
   [1, "Quarter notes"],
   [0.5, "Eighth notes"],
@@ -706,6 +707,7 @@ export function Inspector({ track, color, midiAvailable, tab, onTab }: Props) {
         >
           Duplicate
         </button>
+        <TrackMoves id={id} />
         {midiAvailable && !isLoop && (
           <button
             type="button"

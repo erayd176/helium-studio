@@ -1,7 +1,7 @@
 // Push-to-talk: hold to speak, release to send. Shared by the spacebar and the talk orb.
 
 import { startMic } from "./mic";
-import { getState, setState, toast } from "./store";
+import { getState, setState, toast, type PendingTake } from "./store";
 import { send } from "./studio";
 
 const MIN_HOLD_MS = 280;
@@ -86,7 +86,7 @@ export function talkTap(): void {
   send({ type: "ptt", action: "toggle" });
 }
 
-export type TakeKind = "hum" | "vocal" | "beatbox" | "sample";
+export type TakeKind = PendingTake["kind"];
 
 /**
  * One-key takes: count-in, then hum a melody (becomes notes), beatbox a beat (becomes drums),
@@ -96,6 +96,16 @@ export type TakeKind = "hum" | "vocal" | "beatbox" | "sample";
 /** bars = "loop" (vocals): as many bars as the loop that is playing; the studio works it out. */
 export function quickTake(kind: TakeKind, bars: number | "loop", trackId?: string): void {
   if (held || busyRecording() || !micReady()) return;
+  // A take only sits on the beat when the studio knows how late the sound comes back. Asked once
+  // for each set of devices. A sampled note has no beat to sit on.
+  if (kind !== "sample" && getState().config?.calibrated === false) {
+    setState({ askCalibrate: { kind, bars, trackId } });
+    return;
+  }
+  startTake({ kind, bars, trackId });
+}
+
+export function startTake({ kind, bars, trackId }: PendingTake): void {
   if (getState().ptt) send({ type: "ptt", action: "cancel" });
   send(trackId ? { type: "hotkey", action: kind, bars, track_id: trackId } : { type: "hotkey", action: kind, bars });
 }

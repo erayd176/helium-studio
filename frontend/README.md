@@ -20,7 +20,9 @@ Point the dev proxy somewhere else with `HELIUM_BACKEND=http://host:port pnpm de
 | `&empty=1` | no tracks yet (starters + example prompts) |
 | `&stopped=1` | transport stopped |
 | `&ptt=1` | push-to-talk held (stage "listening" state) |
-| `&nokey=1` | missing API key banner |
+| `&nokey=1` | no model key yet: the form on the start screen (with `&empty=1`) or in a banner |
+| `&uncal=1` | recording delay not measured: the first take asks for it |
+| `&nomidi=1` | no MIDI controller plugged in |
 | `&count=count_in` / `recording` / `processing` | recording overlay |
 
 ## Layout of the code

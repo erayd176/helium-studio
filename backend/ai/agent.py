@@ -27,11 +27,14 @@ from backend import config
 from backend.ai import grooves, tools
 from backend.ai.quick import quick_command, quick_reply
 from backend.audio import instruments, vocal_fx
+from backend.audio.voice.take import packet
 
 log = logging.getLogger("helium.agent")
 
 NO_KEY = "Helium needs a key. Open the settings and paste one from Google AI Studio or OpenRouter."
 MAX_ROUNDS = 4
+NUDGE = ("You called no tool, but the studio measured singing, humming or beatboxing in that audio. If they sang words to keep, call "
+         "keep_sung_vocal; if they hummed or beatboxed an idea, call voice_to_notes. If it was only talk, just reply again.")
 CHAIN_TURNS = 14
 
 
@@ -98,8 +101,23 @@ tool calls, before them: you usually get no second chance to speak.
 language>` and then your one-line reply on the next line. Understand any language; reply in theirs.
 - If the audio has no clear request (silence, noise, talking to someone else), call no tools and reply `HEARD: ...` \
 plus "Didn't catch that."
-- If they hum, sing or beatbox INSIDE the command (e.g. "make the bass go dum, da-dum dum"), transcribe the rhythm \
-and contour yourself and write it with compose_midi_notes in the session key.
+
+WHAT IS IN THE AUDIO decides what you do. VOICE ANALYSIS comes with it: what the studio measured. Trust its times and \
+notes over your ear, and your ear over its guess of what kind of sound it is.
+1. Nothing, or only the loop from the speakers -> no tools.
+2. SPEECH, a request -> do it. Never turn the melody of a sentence into notes, whatever the analysis lists.
+3. SINGING TO KEEP: words sung to a tune, or "la la" meant as a vocal, or "keep / loop that, this is the vocal" -> \
+keep_sung_vocal. It keeps their real voice; never replace sung words with a synth. It gets a lush choir unless they \
+want none ("just me", "dry" = harmony none). Leave start_beat out unless they name a place. trim_start_s / trim_end_s \
+cut spoken words off, before or after the singing.
+4. A HUMMED, WHISTLED OR BEATBOXED IDEA for an instrument ("make the bass go dum da-dum", "something like this: ...", \
+or just humming / beatboxing) -> voice_to_notes with what = melody, bass, chords or drums, the track they name, and \
+from_s / to_s around the idea when they also talk. It takes pitch and rhythm as measured. Use compose_midi_notes only when \
+they want it changed ("like this but busier", "answer it"): start from detected_notes_on_loop then.
+- detected_notes_on_loop is beat:pitch:duration:velocity, already placed on the loop with the recording delay taken off: \
+copy its beats as they are and never add recording_started_on_beat to them. Everything ending in _s is seconds from the \
+start of the audio.
+- Singing and a request in one recording ("keep this and make it female") -> both, in one turn.
 
 THE STUDIO
 - You get a STUDIO STATE snapshot with every request. It is the truth; trust it over memory.
@@ -158,11 +176,14 @@ recording needed). "Let me beatbox a beat" -> record_beatbox. "Make an instrumen
 sample_voice.
 - "Record my voice / a vocal / a loop of me singing" -> record_vocal_loop (with match_loop=true when they want \
 to sing over the whole melody / as long as the loop; otherwise bars as asked, default 4), and call transform_vocal in the same \
-turn if they asked for a sound: "autotune / T-Pain" = hard_tune, "natural tuning" = soft_tune, "with harmonies" = \
-gospel_stack or add_harmonies, "like a robot" = robot_vocoder, "talkbox", "choir" = lush_choir, "female voice" = \
-bright_pop_female, "deep / monster / chipmunk" = deep_voice / monster / helium, "phone / megaphone / radio", \
+turn if they asked for a sound: "autotune / T-Pain" = hard_tune, "natural tuning" = soft_tune, "with harmonies / a choir" = \
+harmony (lush, or gospel, trio, third... as asked), "dry / just my voice" = harmony none, "as a woman / a man" = voice female / male, \
+"like a robot" = robot_vocoder, "talkbox", "deep / monster / chipmunk" = deep_voice / monster / helium, "phone / megaphone / radio", \
 "huge reverb" = cathedral, "stutter" = stutter_gate, "backwards" = reverse. retune_speed 0 is the robotic snap, \
 0.5 is natural.
+- A vocal that is there already stays re-workable: "more autotune", "make it female / male" (voice), "another harmony / \
+gospel / just thirds / no harmonies" (harmony), "tighter timing" (tighten) -> transform_vocal. "Chop my last vocal", "move it \
+a beat later", "start at the second line" -> rearrange_vocal. "My last vocal" = the vocal with the highest number.
 - "Record this / record the set / capture what I'm doing" about the whole mix, with no singing -> record_performance. \
 "Keep that / save what I played" about their MIDI keyboard -> keep_played.
 - "Undo / go back / I hated that" -> undo_last_change. "Bounce / export / save the stems" -> export_session.
@@ -197,6 +218,11 @@ _FAST_WORDS = re.compile(
 FOLLOWUP_TOOLS = {"get_track_notes"}        # tools whose result the model must see right away
 
 
+def _sang_for_nothing(take, results: list[dict], heard: str) -> bool:
+    """Somebody clearly sang or beatboxed, and the model did nothing about it."""
+    return take is not None and take.voice.kind in ("sung", "percussive") and not results and "didn't catch" not in heard.lower()
+
+
 def _parse_heard(text: str) -> tuple[str, str]:
     heard = ""
     keep = []
@@ -228,6 +254,7 @@ class _Line:
         self._host = ""
         self._used = 0.0
         self._lock = threading.Lock()
+        self.timeout_s = config.HELIUM_TIMEOUT_S
 
     @staticmethod
     def _proxied(u: urllib.parse.SplitResult) -> bool:
@@ -235,7 +262,7 @@ class _Line:
 
     def _connect(self, u: urllib.parse.SplitResult) -> http.client.HTTPConnection:
         kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-        conn = kind(u.hostname, u.port, timeout=config.HELIUM_TIMEOUT_S)
+        conn = kind(u.hostname, u.port, timeout=self.timeout_s)
         conn.connect()
         return conn
 
@@ -262,7 +289,7 @@ class _Line:
         if self._proxied(u):
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers=headers),
-                                            timeout=config.HELIUM_TIMEOUT_S) as r:
+                                            timeout=self.timeout_s) as r:
                     return read(r.status, r)
             except urllib.error.HTTPError as e:
                 return read(e.code, e)
@@ -275,6 +302,9 @@ class _Line:
                 try:
                     if self._conn is None:
                         self._conn, self._host = self._connect(u), u.netloc
+                    self._conn.timeout = self.timeout_s
+                    if self._conn.sock is not None:
+                        self._conn.sock.settimeout(self.timeout_s)
                     self._conn.request("POST", path, body=body, headers=headers)
                     r = self._conn.getresponse()
                     break
@@ -309,6 +339,7 @@ class GeminiDirect:
         self._client_key = ""
         self.prev_id: str | None = None
         self.turns = 0
+        self.timeout_s = config.HELIUM_TIMEOUT_S
 
     @property
     def fresh(self) -> bool:
@@ -333,7 +364,7 @@ class GeminiDirect:
 
     def _create(self, **kwargs) -> Any:
         """One Interactions API call. Separate so tests can replace it."""
-        return self.client().interactions.create(timeout=config.HELIUM_TIMEOUT_S, **kwargs)
+        return self.client().interactions.create(timeout=self.timeout_s, **kwargs)
 
     def _send(self, inputs: list, thinking: str, first: bool) -> tuple[list, str]:
         def call(chained: bool):
@@ -417,6 +448,14 @@ class OpenRouter:
                                                          "parameters": t["parameters"]}} for t in tools.STUDIO_TOOLS]
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "calls": 0}
         self._line = _Line()
+
+    @property
+    def timeout_s(self) -> float:
+        return self._line.timeout_s
+
+    @timeout_s.setter
+    def timeout_s(self, s: float) -> None:
+        self._line.timeout_s = s
 
     @property
     def fresh(self) -> bool:
@@ -645,13 +684,14 @@ class HeliumAgent:
 
     # ------------------------------------------------------------------ one turn
     def run(self, text: str | None = None, wav: bytes | None = None,
-            on_update: Callable[..., None] | None = None) -> dict:
-        """Blocking; call from a worker thread. Returns {transcript, reply, tool_calls, error}."""
+            on_update: Callable[..., None] | None = None, take=None) -> dict:
+        """Blocking; call from a worker thread. Returns {transcript, reply, tool_calls, error}. `take`
+        is what the studio measured in the recording `wav` holds."""
         emit = on_update or (lambda **kw: None)
         with self._lock:
-            return self._run(text, wav, emit)
+            return self._run(text, wav, emit, take)
 
-    def _run(self, text: str | None, wav: bytes | None, emit) -> dict:
+    def _run(self, text: str | None, wav: bytes | None, emit, take=None) -> dict:
         studio = self.studio
         transcript = text or ""
         turn_id = f"turn:{uuid.uuid4().hex}"             # every commit of this turn = one undo step
@@ -662,6 +702,7 @@ class HeliumAgent:
         try:
             prov = self.provider()
             prov.begin()
+            prov.timeout_s = config.HELIUM_AUDIO_TIMEOUT_S if wav is not None else config.HELIUM_TIMEOUT_S
             state = json.dumps(tools.summarize(studio.store.song, studio.context_for_model()), separators=(",", ":"))
             parts = [f"STUDIO STATE: {state}"]
             if prov.fresh and self.history:
@@ -686,6 +727,8 @@ class HeliumAgent:
             if wav is not None:
                 parts.append("The producer's request is the attached audio (recorded while the loop played quietly "
                              "in the background). Start your reply with `HEARD: <verbatim transcript>`.")
+            if take is not None:
+                parts.append("VOICE ANALYSIS: " + json.dumps(packet(take), separators=(",", ":")))
             if text:
                 parts.append(f"PRODUCER: {text}")
             thinking = config.HELIUM_THINKING
@@ -693,14 +736,25 @@ class HeliumAgent:
                 thinking = config.HELIUM_THINKING_FAST
 
             pending: list[tuple[str, str, str, bool]] = []
+            nudged = False
             for rnd in range(MAX_ROUNDS):
-                calls, out = prov.user("\n\n".join(parts), wav, thinking, on_text) if rnd == 0 else prov.results(pending, thinking)
+                if rnd == 0:
+                    calls, out = prov.user("\n\n".join(parts), wav, thinking, on_text)
+                elif pending:
+                    calls, out = prov.results(pending, thinking)
+                else:
+                    calls, out = prov.user(NUDGE, None, thinking)
                 heard, said = _parse_heard(out)
-                if heard and wav is not None:
+                if heard and wav is not None and not nudged:
                     transcript = heard
+                if take is not None:
+                    take.words = transcript
                 if said:
                     reply = said
                 if not calls:
+                    if rnd == 0 and _sang_for_nothing(take, results, f"{heard} {said}"):
+                        nudged = True                         # once: it may have had its reasons
+                        continue
                     break
                 emit(status="acting", transcript=transcript, reply=reply,
                      tool_calls=results + [{"name": n, "args": a, "ok": True, "result": ""} for _, n, a in calls])

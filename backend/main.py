@@ -189,8 +189,12 @@ def _handle(msg: dict) -> None:
     elif kind == "mic_format":
         try:
             studio.mic.browser_rate = int(msg.get("sample_rate") or config.SAMPLE_RATE)
+            late = msg.get("latency_ms")
+            studio.mic.browser_latency_ms = max(0.0, min(500.0, float(late))) if late is not None else None
         except (TypeError, ValueError):
             pass
+        studio.mic.browser_device = str(msg.get("device") or "")[:120]
+        studio.broadcast({"type": "config", "config": studio.config()})      # another microphone, another delay
 
 
 @app.websocket("/ws")

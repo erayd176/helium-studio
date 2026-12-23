@@ -173,7 +173,9 @@ const LENGTHS = [1, 2, 4, 8, 12, 16, 24, 32];
 const GRIDS: [number, string][] = [
   [1, "Quarter notes"],
   [0.5, "Eighth notes"],
+  [1 / 3, "Eighth triplets"],
   [0.25, "Sixteenth notes"],
+  [0.125, "Thirty-seconds"],
 ];
 const SNAPS = [
   { value: "scale", label: "Notes of the key" },
@@ -529,8 +531,18 @@ const VOCAL_DEFAULT: VocalConfig = {
   doubler: 0,
   stutter_beats: 0,
   reverse: false,
+  harmony: "",
+  voice: "",
+  humanize: 0,
+  tighten: 0,
 };
 
+const CUTS: [string, string, string][] = [
+  ["as_sung", "As sung", "One piece, where you sang it"],
+  ["chop", "Chop", "Your syllables on a sampler rhythm"],
+  ["stutter", "Stutter", "One syllable repeats, then the next"],
+  ["offbeat", "Offbeat", "Syllables between the beats"],
+];
 const HARMONIES: [string, string][] = [
   ["third", "Third"],
   ["fifth", "Fifth"],
@@ -560,7 +572,10 @@ function VoiceTab({ track }: { track: Track }) {
   const about = vocalPreset(catalog, v.vocal_preset)?.about;
   const known = library.some((p) => p.id === v.vocal_preset);
 
-  const slide = (field: "semitone_shift" | "formant_shift" | "autotune_strength" | "retune_speed" | "doubler") => (n: number) => set({ [field]: n }, field);
+  const choirs = catalog?.harmonies ?? [];
+  const choir = choirs.find((h) => h.id === v.harmony);
+
+  const slide = (field: "semitone_shift" | "formant_shift" | "autotune_strength" | "retune_speed" | "doubler" | "humanize" | "tighten") => (n: number) => set({ [field]: n }, field);
 
   return (
     <div>
@@ -594,6 +609,34 @@ function VoiceTab({ track }: { track: Track }) {
         {about}
       </p>
 
+      <Row label="Choir">
+        <select className="field field-sm" aria-label="Choir" value={v.harmony} onChange={(e) => set({ harmony: e.target.value || "none" })}>
+          <option value="">Just the lead</option>
+          {choirs.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.name}
+            </option>
+          ))}
+        </select>
+      </Row>
+      {choir && (
+        <p className="m-0 truncate pb-1 pl-[102px] text-[11.5px] leading-snug text-low" title={choir.about}>
+          {choir.about}
+        </p>
+      )}
+      <Row label="Singer" hint="Another voice from the same take. The choir goes along">
+        <Segmented
+          label="Singer"
+          value={v.voice || "natural"}
+          options={[
+            { value: "natural", label: "You" },
+            { value: "female", label: "Female" },
+            { value: "male", label: "Male" },
+          ]}
+          onChange={(s) => set({ voice: s })}
+        />
+      </Row>
+
       <ParamSlider label="Pitch" value={v.semitone_shift} min={-12} max={12} step={1} interval={0} reset={0} format={(n) => (n === 0 ? "0" : `${signed(n)} st`)} onSend={slide("semitone_shift")} />
       <ParamSlider
         label="Voice size"
@@ -619,6 +662,8 @@ function VoiceTab({ track }: { track: Track }) {
         format={(n) => (n < 0.02 ? "instant" : pct(n))}
         onSend={slide("retune_speed")}
       />
+      <ParamSlider label="Keep vibrato" hint="How much of your vibrato and drift stays when the voice is tuned" value={v.humanize} min={0} max={1} interval={0} reset={0} onSend={slide("humanize")} />
+      <ParamSlider label="Tighten" hint="Pulls the syllables onto the sixteenths" value={v.tighten} min={0} max={1} interval={0} reset={0} onSend={slide("tighten")} />
       <Row label="Tune to">
         <Segmented
           label="Tune to"
@@ -640,7 +685,7 @@ function VoiceTab({ track }: { track: Track }) {
       </Row>
 
       <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Harmony voices">
-        <span className="w-full text-[12px] text-mid">Harmonies</span>
+        <span className="w-full text-[12px] text-mid">Extra voices</span>
         {HARMONIES.map(([h, label]) => {
           const on = v.add_harmonies.includes(h);
           return (
@@ -656,6 +701,17 @@ function VoiceTab({ track }: { track: Track }) {
           );
         })}
       </div>
+
+      {track.take && (
+        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Cut the take">
+          <span className="w-full text-[12px] text-mid">Cut the take</span>
+          {CUTS.map(([style, label, hint]) => (
+            <button key={style} type="button" className="chip" title={hint} onClick={() => tool("rearrange_vocal", { track_id: id, style })}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <button type="button" className="btn btn-sm mt-2.5 w-full" title="Count-in, then record into this same track" onClick={() => quickTake("vocal", track.length_bars, id)}>
         {hasTake ? "Sing it again" : "Sing it"}

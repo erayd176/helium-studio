@@ -401,6 +401,7 @@ def main() -> int:
           "; ".join(f"{sh:+.0f} ms: {good}/36 ({total} read)" for sh, good, total, _ in rows))
 
     job = armed("record_vocal_loop", "vocal_record")
+    g.tool("transform_vocal", track_id=job.track_id, vocal_preset="dry_studio")      # just the voice: a choir comes in later on purpose
     phrase = sing([(4 * k, 3.4, P[k]) for k in range(8)], 120.0, cents_off=0)
     sung = laid_out(phrase, 0.0)
     brk = np.random.default_rng(9).standard_normal(int(0.02 * SR)).astype(np.float32) * 0.2

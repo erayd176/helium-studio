@@ -242,6 +242,17 @@ for (const s of STYLE_INFO) (STYLES[s.role] ??= []).push(s.id);
 const ENGINES: Record<string, string[]> = {};
 for (const s of SOUNDS) (ENGINES[s.engine] ??= []).push(s.preset);
 
+const HARMONIES = [
+  { id: "lush", name: "Lush", about: "Four parts: thirds left and right, an airy octave." },
+  { id: "trio", name: "Trio", about: "Two close voices around the lead." },
+  { id: "warm", name: "Warm", about: "A third and an octave below: deep and close." },
+  { id: "double", name: "Double", about: "The same line twice more, tight, left and right." },
+  { id: "octaves", name: "Octaves", about: "An octave above and one below." },
+  { id: "third", name: "Third", about: "One voice a third above." },
+  { id: "fifth", name: "Fifth", about: "One voice a fifth above." },
+  { id: "gospel", name: "Gospel", about: "Three voices on the chord and a low octave." },
+];
+
 export const CATALOG: Catalog = {
   engines: ENGINES,
   sounds: SOUNDS,
@@ -251,6 +262,7 @@ export const CATALOG: Catalog = {
   style_info: STYLE_INFO,
   vocal_presets: VOCAL_LIBRARY.map((v) => v.id),
   vocal_library: VOCAL_LIBRARY,
+  harmonies: HARMONIES,
   starters: [
     { id: "disco", label: "Disco", hint: "D minor, 122 bpm" },
     { id: "house", label: "House", hint: "A minor, 124 bpm" },

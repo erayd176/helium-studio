@@ -27,7 +27,7 @@ import numpy as np
 
 from backend.audio import devices
 from backend.audio.dsp import F32, pan_gains
-from backend.audio.fx_rack import FADE_CLOSED_HZ, MasterBus, TrackFX, click_sound
+from backend.audio.fx_rack import FADE_CLOSED_HZ, MasterBus, TrackFX, chirp_sound, click_sound
 from backend.audio.instruments import NOTE_OFF, NOTE_ON, Instrument, build_instrument, structural_sig
 from backend.audio.instruments.midi_out import MidiSender
 from backend.audio.sequencer import Clip, NoteScheduler, Transport, clip_signature, compile_clip
@@ -55,6 +55,28 @@ class Fade:
 
     def progress(self, beat: float) -> float:
         return 0.0 if self.b0 < 0 else min(1.0, max(0.0, (beat - self.b0) / (self.bars * BEATS_PER_BAR)))
+
+
+class BeatLedger:
+    """Which beat was at which sample. The render thread writes a line whenever the clock starts,
+    stops, changes tempo or crosses a bar line, so what a microphone heard can be placed on the
+    loop to the sample afterwards, however late anybody asks. The beat in the telemetry is what the
+    listener hears at that moment, 15 to 40 ms behind and polled: good enough to look at, not to
+    record against."""
+
+    def __init__(self, sr: int, lines: int = 1024):
+        self.sr = sr
+        self._lines: collections.deque = collections.deque(maxlen=lines)    # (sample, beat, samples per beat, playing)
+
+    def write(self, t: int, beat: float, spb: float, playing: bool) -> None:
+        self._lines.append((int(t), float(beat), float(spb), bool(playing)))
+
+    def beat_at(self, t: float) -> float | None:
+        """The beat at timeline sample `t`, None when the loop stood still then."""
+        for at, beat, spb, playing in reversed(tuple(self._lines)):
+            if at <= t:
+                return beat + (t - at) / spb if playing else None
+        return None
 
 
 class TrackRuntime:
@@ -249,6 +271,7 @@ class AudioEngine:
         self._clip_cache: dict[tuple, np.ndarray] = {}
 
         self.timeline = 0                                    # samples rendered since start
+        self.ledger = BeatLedger(self.sr)
         self.triggers: collections.deque = collections.deque(maxlen=512)
         self.bands = np.zeros(N_BANDS)
         self.master_level = 0.0
@@ -264,6 +287,7 @@ class AudioEngine:
         self._play_from = 0.0                                 # beat the next play starts on
         self._click_hi = click_sound(True, self.sr)
         self._click_lo = click_sound(False, self.sr)
+        self._chirp = chirp_sound(self.sr)
 
         self.metronome = False
         self.tap = None                                       # fn(block, bar line frame or None, playing): what the room hears
@@ -654,7 +678,7 @@ class AudioEngine:
                 self._pending = Plan(song.bpm, entries, bool(real or gone or waiting), waiting)
             self._commands.extend(commands)
             if immediate:
-                self.command(self._apply_plan)
+                self.command(self._apply_now)
             if song.playing != self._want_playing:
                 self._want_playing = song.playing
                 self.command(self._do_play if song.playing else self._do_stop)
@@ -705,10 +729,17 @@ class AudioEngine:
         tr.playing = True
         self._on_bar(int(round(tr.beat / BEATS_PER_BAR)), self.timeline)
 
+    def _apply_now(self) -> None:
+        """Apply the plan in the middle of a bar (auditioning a sound)."""
+        self._apply_plan()
+        tr = self.transport
+        self.ledger.write(self.timeline, tr.beat, tr.spb, tr.playing)
+
     def _do_stop(self) -> None:
         tr = self.transport
         tr.playing = False
         tr.beat = 0.0
+        self.ledger.write(self.timeline, 0.0, tr.spb, False)
         self._play_from = 0.0
         for rt in self._active:
             rt.notes_off(hard=True)
@@ -759,6 +790,7 @@ class AudioEngine:
         """Called exactly on each bar line (and at play start) with its timeline sample."""
         if self._pending is not None:
             self._apply_plan()
+        self.ledger.write(t_sample, bar * float(BEATS_PER_BAR), self.transport.spb, True)
         for f in self._fades:
             if f.b0 < 0:
                 f.b0 = bar * float(BEATS_PER_BAR)
@@ -812,7 +844,8 @@ class AudioEngine:
             while k < b1:
                 off = start + int((k - b0) * spb)
                 accent = k % BEATS_PER_BAR == 0
-                snd = self._click_hi if accent else self._click_lo
+                snd = self._chirp if count and job.mode == "calibrate" and phase == "recording" else \
+                    self._click_hi if accent else self._click_lo
                 self._clicks.append([snd, 0, min(self.n - 1, max(0, off)), 1.0 if phase == "count_in" else 0.45])
                 k += 1
 

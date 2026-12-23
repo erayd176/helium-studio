@@ -36,7 +36,17 @@ let stream: MediaStream | null = null;
 let offOpen: (() => void) | null = null;
 
 function announce(): void {
-  if (ctx) send({ type: "mic_format", sample_rate: ctx.sampleRate });
+  if (!ctx) return;
+  const track = stream?.getAudioTracks()[0];
+  // not in TypeScript's DOM types yet; seconds between the air and the first sample. Firefox does not
+  // say, and then the studio keeps its own default
+  const said = (track?.getSettings() as { latency?: number } | undefined)?.latency;
+  send({
+    type: "mic_format",
+    sample_rate: ctx.sampleRate,
+    device: track?.label || "",
+    latency_ms: said && said > 0 ? Math.round((said + 128 / ctx.sampleRate) * 10000) / 10 : null,
+  });
 }
 
 export function micOn(): boolean {
@@ -84,35 +94,19 @@ export async function startMic(preferredRate: number): Promise<boolean> {
     sink.gain.value = 0; // keeps the graph pulling without monitoring the mic
     sink.connect(ctx.destination);
 
-    let tapped = false;
-    if (ctx.audioWorklet) {
-      try {
-        const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
-        await ctx.audioWorklet.addModule(url);
-        URL.revokeObjectURL(url);
-        const node = new AudioWorkletNode(ctx, "helium-mic-tap", {
-          numberOfInputs: 1,
-          numberOfOutputs: 1,
-          channelCount: 1,
-          channelCountMode: "explicit",
-        });
-        node.port.onmessage = (ev: MessageEvent<Float32Array>) => sendBinary(ev.data.buffer);
-        source.connect(node);
-        node.connect(sink);
-        tapped = true;
-      } catch (err) {
-        console.warn("AudioWorklet unavailable, using ScriptProcessor", err);
-      }
-    }
-    if (!tapped) {
-      const node = ctx.createScriptProcessor(CHUNK, 1, 1);
-      node.onaudioprocess = (ev) => {
-        const copy = new Float32Array(ev.inputBuffer.getChannelData(0));
-        sendBinary(copy.buffer);
-      };
-      source.connect(node);
-      node.connect(sink);
-    }
+    // On the audio thread, so a busy page can delay the chunks but never drop or shift them.
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const node = new AudioWorkletNode(ctx, "helium-mic-tap", {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      channelCount: 1,
+      channelCountMode: "explicit",
+    });
+    node.port.onmessage = (ev: MessageEvent<Float32Array>) => sendBinary(ev.data.buffer);
+    source.connect(node);
+    node.connect(sink);
 
     stream.getAudioTracks()[0]?.addEventListener("ended", () => {
       stopMic();

@@ -51,8 +51,10 @@ def describe_change(old: SongState, new: SongState) -> str:
             bits.append(f"→ {_sound(b)}")
         elif pa != pb:
             bits.append("sound shaped")
-        if a.audio_clip_path != b.audio_clip_path and b.audio_clip_path:
-            bits.append("new take" if a.raw_clip_path != b.raw_clip_path else "voice style")
+        if pb.engine == "audio_loop" and a.raw_clip_path != b.raw_clip_path:
+            bits.append("cut differently" if a.take and b.take and a.take.path == b.take.path else "new take")
+        elif a.audio_clip_path != b.audio_clip_path and b.audio_clip_path:
+            bits.append("voice style")
         elif a.vocal != b.vocal:
             bits.append("voice style")
         if a.notes != b.notes or a.length_bars != b.length_bars:

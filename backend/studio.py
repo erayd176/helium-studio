@@ -27,22 +27,24 @@ from backend.ai.music_theory import ChordTimeline
 from backend.ai.quick import quick_command
 from backend.audio import exporter, hum_to_midi, instruments, sampling, vocal_fx, vocal_recorder
 from backend.audio.engine import AudioEngine, RecordJob
-from backend.audio.fx_rack import FADE_CLOSED_HZ
+from backend.audio.fx_rack import FADE_CLOSED_HZ, chirp_sound
 from backend.audio.instruments import midi_out, sf2_engine
 from backend.audio.mic import MicHub, list_devices
 from backend.audio.midi_in import FADER_TOP, MidiIn, Played
 from backend.audio.performance import Performance
+from backend.audio.voice import analysis
 from backend.bars import BarJobs
 from backend.config import BEATS_PER_BAR, SAMPLE_RATE, settings
 from backend.state.history import describe_change
-from backend.state.models import HumConfig, SongState, VocalConfig
+from backend.state.models import HumConfig, SongState, TakePiece, VocalConfig, VoiceTake
 from backend.state.store import StateStore
+from backend.voice_desk import VoiceDesk
 
 log = logging.getLogger("helium.studio")
 VERSION = "2.1.0"
 ACTIVITY_LOG = config.DATA_DIR / "activity.jsonl"
 KEEP_ACTIONS = 60
-VOICE_RENDER = 1             # raise it when a vocal chain changes, so old renders are not reused
+VOICE_RENDER = 2             # raise it when a vocal chain changes, so old renders are not reused
 TAKE_PRE_S = 0.09            # hummed / beatboxed takes keep this much audio from before beat one
 
 TEXT = "_json"               # a message that brings its JSON along (see state_text)
@@ -155,6 +157,8 @@ class Studio:
         self.engine = AudioEngine(offline=offline)
         self.mic = MicHub(self.engine)
         self.agent = HeliumAgent(self)
+        self.desk = VoiceDesk(self)
+        self._glance: tuple[float, dict | None] = (0.0, None)      # the note being sung, and when it was looked at
         self.edit_lock = threading.RLock()
         self.pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="helium-work")
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -177,6 +181,7 @@ class Studio:
         self.armed: str | None = None                # the track a keyboard plays
         self._voice_lock = threading.Lock()
         self._rendering: set = set()                 # sung loops being rendered now
+        self._asked: set = set()                     # and every one asked for since the start
         self._devices: dict | None = None
         self._mic_source = "browser"
         self._sync_now = False                       # apply the next change at once, not on the bar
@@ -217,8 +222,8 @@ class Studio:
 
     def _warm_up(self) -> None:
         t0 = time.monotonic()
-        hum_to_midi.warm_up()
         try:
+            analysis.warm_up()
             from backend.audio import kernels
             from backend.audio.instruments import drum_synth, wavetable
             kernels.ensure_compiled()
@@ -317,7 +322,7 @@ class Studio:
             "output_name": self.engine.output_name,
             "has_studio_mic": bool(self.devices()["inputs"]),
             "mic_source": self._mic_source, "mic_source_setting": settings.get("mic_source") or "auto",
-            "latency_ms": float(settings.get("latency_ms") or 0.0),
+            "latency_ms": self.latency_ms(),
             "sf2": getattr(sf2, "name", None) if sf2 else None,
             "midi_out": bool(midi_out.available()),
             "master_gain": float(settings.get("master_gain") or 0.9),
@@ -325,20 +330,60 @@ class Studio:
             "low_delay": bool(settings.get("low_delay")),
             "metronome": bool(self.engine.metronome),
             "key_source": config.key_source(),
-            "calibrated": settings.get("calibrated_for") == self._audio_path(),
+            "calibrated": self._audio_path() in (settings.get("latencies") or {})
+            or settings.get("calibrated_for") in (self._audio_path(), self._old_path()),
             "data_dir": str(config.DATA_DIR),
         }
 
     def _audio_path(self) -> str:
         """The way sound takes from the speakers to the takes: another device has another delay."""
+        mic = self.mic.browser_device if self._mic_source == "browser" else ""
+        return f"{self._mic_source}|{mic or settings.get('input_device') or ''}|{self.engine.output_name or ''}"
+
+    def _old_path(self) -> str:
+        """The same while the browser has not said which microphone it uses, and up to version 2.1."""
         return f"{self._mic_source}|{settings.get('input_device') or ''}|{self.engine.output_name or ''}"
+
+    def latency_ms(self) -> float:
+        """How late the microphone is against the loop with the devices in use: measured or set by
+        hand if somebody did, else what the devices say themselves."""
+        path, anyhow = self._audio_path(), self._old_path()
+        known = settings.get("latencies") or {}
+        for p in (path, anyhow):                 # set before the browser said which microphone: good for all of them
+            if p in known:
+                return float(known[p])
+        own, whose = float(settings.get("latency_ms") or 0.0), settings.get("calibrated_for")
+        chosen = own != config.LATENCY_DEFAULT_MS
+        if own and (whose in (path, anyhow) or whose is None and chosen):         # from an earlier version
+            return own
+        guess = self.mic.round_trip_ms()
+        return own if guess is None else float(round(guess))
+
+    def _set_latency(self, ms: float) -> None:
+        path = self._audio_path()
+        settings.set("latencies", {**(settings.get("latencies") or {}), path: float(ms)})
+        settings.set("latency_ms", float(ms))
+        settings.set("calibrated_for", path)
+
+    def _sung_now(self) -> dict | None:
+        """The note that goes into the microphone at this moment, looked at every 60 ms while it counts."""
+        if self._ptt is None and not self._recording_active():
+            return None
+        t, last = self._glance
+        now = time.monotonic()
+        if now - t >= 0.055:
+            n = int(0.05 * self.mic.sr)
+            midi, clarity, rms = analysis.glance(self.mic.read(self.mic.written - n, n), self.mic.sr)
+            last = {"midi": midi, "clarity": clarity, "rms": round(rms, 4)}
+            self._glance = (now, last)
+        return last
 
     def catalog(self) -> dict:
         if self._catalog is None:
             self._catalog = {
                 "engines": instruments.catalog(), "sounds": instruments.sounds(), "categories": list(instruments.CATEGORIES),
                 "engine_info": instruments.engine_info(), "styles": grooves.STYLES, "style_info": grooves.style_list(),
-                "vocal_presets": list(vocal_fx.PRESETS), "vocal_library": vocal_fx.LIBRARY,
+                "vocal_presets": list(vocal_fx.PRESETS), "vocal_library": vocal_fx.LIBRARY, "harmonies": vocal_fx.HARMONIES,
                 "starters": [{k: s[k] for k in ("id", "label", "hint")} for s in STARTERS]}
         return self._catalog
 
@@ -380,7 +425,7 @@ class Studio:
             "queued": self._queued_msg(), "fades": eng.fades(),
             "live_rec": None if self._performance is None else
             {"on": self._performance.state != "waiting", "seconds": round(self._performance.seconds, 1)},
-            "talking": self._ptt is not None,
+            "talking": self._ptt is not None, "voice": self._sung_now(),
         }
 
     def _queued_msg(self) -> dict | None:
@@ -446,7 +491,7 @@ class Studio:
         self.emit_action(aid, "thinking", "text", transcript=text)
         self.pool.submit(self._agent_turn, aid, "text", text, None)
 
-    def _agent_turn(self, aid: str, source: str, text: str | None, wav: bytes | None) -> None:
+    def _agent_turn(self, aid: str, source: str, text: str | None, wav: bytes | None, take=None) -> None:
         t0 = time.monotonic()
         try:
             calls = quick_command(text, self.store.song) if text else None
@@ -471,7 +516,7 @@ class Studio:
             def update(status="acting", transcript="", reply="", tool_calls=None):
                 self.emit_action(aid, status, source, transcript=transcript or (text or ""), reply=reply, tool_calls=tool_calls)
 
-            res = self.agent.run(text=text, wav=wav, on_update=update)
+            res = self.agent.run(text=text, wav=wav, on_update=update, **({"take": take} if take is not None else {}))
             self.emit_action(aid, "error" if res["error"] else "done", source, transcript=res["transcript"],
                              tool_calls=res["tool_calls"], reply=res["reply"], error=res["error"],
                              latency_ms=(time.monotonic() - t0) * 1000)
@@ -552,6 +597,7 @@ class Studio:
     def history_jump(self, index: int) -> None:
         with self.edit_lock:
             self.store.jump(index)
+            self._mend_voices()
 
     def preview(self, track_id: str) -> None:
         """Play a short phrase on a track's current sound (only while the loop is stopped)."""
@@ -614,8 +660,6 @@ class Studio:
             problem = None
             if self._recording_active():
                 problem = "Talk is paused while a take is recording."
-            elif not self.agent.available:
-                problem = NO_KEY
             else:
                 problem = self.mic_problem()
             if problem:
@@ -623,14 +667,25 @@ class Studio:
                 self.broadcast({"type": "ptt_state", "on": False, "hands_free": False})
                 return False
             aid = uuid.uuid4().hex[:10]
-            self._ptt = {"id": aid, "mark": self.mic.mark(), "t0": time.monotonic(), "hands_free": hands_free}
+            cap = self.mic.begin_capture()
+            self._ptt = {"id": aid, "mark": cap.first, "cap": cap, "bpm": self.engine.transport.bpm,
+                         "t0": time.monotonic(), "hands_free": hands_free}
         self.engine.set_duck(True)
         self.pool.submit(self.agent.warm)
         self.emit_action(aid, "listening", "voice")
         self.broadcast({"type": "ptt_state", "on": True, "hands_free": hands_free})
         if hands_free:
             self.pool.submit(self._auto_stop, aid)
+        limit = threading.Timer(config.TALK_MAX_S, self._talk_limit, (aid,))
+        limit.daemon = True
+        limit.start()
         return True
+
+    def _talk_limit(self, aid: str) -> None:
+        p = self._ptt
+        if p is not None and p["id"] == aid:
+            self.toast("info", f"That was {config.TALK_MAX_S:.0f} seconds, the longest a recording gets")
+            self.ptt_stop()
 
     def ptt_stop(self) -> None:
         with self._ptt_lock:
@@ -670,6 +725,8 @@ class Studio:
         thr = max(0.012, noise * 3.0)
         start = time.monotonic()
         spoke_at = last_voice = None
+        held: list[float] = []                               # the pitch, as long as it stays where it is
+        patience = 1.2
         while True:
             time.sleep(0.05)
             p = self._ptt
@@ -681,28 +738,50 @@ class Studio:
             if rms > thr:
                 last_voice = now
                 spoke_at = spoke_at or now
-            if spoke_at and now - last_voice > 1.2 and now - spoke_at > 0.6:
+            midi = analysis.glance(chunk, sr)[0] if rms > thr and patience < 2.0 else None
+            held = [*held, midi] if midi is not None and (not held or abs(midi - held[0]) < 0.7) else []
+            if len(held) >= 7:                               # a held note: this is singing, and songs have rests
+                patience = 2.6
+            if spoke_at and now - last_voice > patience and now - spoke_at > 0.6:
                 return self.ptt_stop()
             if not spoke_at and now - start > 7.0:
                 return self.ptt_cancel("Didn't hear anything. Tap the hotkey and talk.")
-            if now - start > 30.0:
+            if now - start > config.TALK_MAX_S - 0.5:
                 return self.ptt_stop()
 
     def _voice_turn(self, p: dict) -> None:
+        aid = p["id"]
         time.sleep(0.18)                                   # let the last syllable arrive from the mic
-        sr = self.mic.sr
-        audio = self.mic.since(p["mark"], pre_roll=int(0.25 * sr))
-        if audio.shape[0] > 45 * sr:
-            audio = audio[-45 * sr:]
-        dur = audio.shape[0] / sr
-        level = float(np.max(np.abs(audio))) if audio.size else 0.0
-        if dur < 0.4 or level < 0.003:
-            self.emit_action(p["id"], "error", "voice",
-                             error="Didn't hear anything. Check the microphone level in settings." if dur >= 0.4
-                             else "Too short. Hold the key while you talk.")
+        if self.mic.end_capture(p["cap"].seq) is None:       # another recording has begun since: this one is over
+            self.broadcast({"type": "ai_cancel", "id": aid})
             return
-        wav = vocal_recorder.wav_bytes_16k(audio, sr, config.PTT_SAMPLE_RATE)
-        self._agent_turn(p["id"], "voice", None, wav)
+        if self.mic.written - p["cap"].first < 0.15 * self.mic.sr:
+            self.emit_action(aid, "error", "voice", error="Too short. Hold the key while you talk.")
+            return
+        try:
+            take = self.desk.take_of(p["cap"], p["bpm"])
+        except Exception as e:
+            log.exception("could not listen to the recording")
+            self.emit_action(aid, "error", "voice", error=f"Something broke: {e}")
+            return
+        kind = take.voice.kind
+        if kind == "silence":                              # nothing is sent, nothing is changed
+            self.emit_action(aid, "error", "voice", error="Didn't hear anything. Check the microphone level in settings.")
+            return
+        if self.agent.available:
+            wav = vocal_recorder.wav_bytes_16k(take.audio, take.sr, config.PTT_SAMPLE_RATE)
+            self._agent_turn(aid, "voice", None, wav, take)
+            return
+        if kind == "spoken":
+            self.emit_action(aid, "error", "voice", error=NO_KEY + " Without one, hum or beatbox while you hold the button: "
+                                                                   "that becomes notes and drums here on this computer.")
+            return
+        t0 = time.monotonic()
+        what = "drums" if kind == "percussive" else "melody"
+        res = tools.execute(self, [("voice_to_notes", {"what": what})], label="Beatboxed" if what == "drums" else "Hummed", source="voice")
+        good = res[0]["ok"]
+        self.emit_action(aid, "done" if good else "error", "voice", tool_calls=res, reply="Your idea is in the loop." if good else "",
+                         error=None if good else res[0]["result"], latency_ms=(time.monotonic() - t0) * 1000)
 
     # ================================================================== recording
     def countdown(self, mode: str, phase: str, bars: int = 0, track_id: str = "", beats_left: float = 0.0,
@@ -807,7 +886,7 @@ class Studio:
                 self.countdown(mode, "error", bars, tid, message="Recording cancelled.")
                 return
             self.countdown(mode, "processing", bars, tid, progress=1.0)
-            latency = float(settings.get("latency_ms") or 0.0)
+            latency = self.latency_ms()
             pre_s = TAKE_PRE_S if mode in ("hum_capture", "beatbox_capture", "vocal_record") else 0.0
             take = vocal_recorder.wait_and_capture(self.mic, job, 0.0 if mode == "calibrate" else latency, pre_s=pre_s)
             n = int(job.t_end - job.t_start)
@@ -861,6 +940,8 @@ class Studio:
         track.length_bars = bars
         if track.origin == "beatbox":
             return sampling.beatbox_to_notes(y, sr, bpm, cfg.grid, total, cfg.start_beat, cfg.strength)
+        if cfg.skip:
+            segs = [x for x in segs if not any(a - 0.02 <= x[0] < b for a, b in cfg.skip)]
         tl = ChordTimeline.from_song(song)
         return hum_to_midi.segments_to_notes(segs, bpm, song.key, song.mode, cfg.grid, total, cfg.start_beat,
                                              self._CENTERS.get(track.role, 67), cfg.snap, cfg.strength, tl.chord_at)
@@ -880,8 +961,10 @@ class Studio:
                 self.countdown(job.mode, "error", job.bars, tid, message="The target track is gone.")
                 return
             cfg = t.hum or HumConfig()
-            probe = t.model_copy(update={"raw_clip_path": raw_path, "clip_bpm": job.bpm, "origin": origin,
-                                         "hum": HumConfig(**{**cfg.model_dump(), "start_beat": start_beat})})
+            heard = tools.heard_tracks(s, tid)
+        skip = self.desk.not_the_line(take[:pre + n], sr, start_beat, job.bpm, heard) if origin == "hum" else []
+        probe = t.model_copy(update={"raw_clip_path": raw_path, "clip_bpm": job.bpm, "origin": origin,
+                                     "hum": HumConfig(**{**cfg.model_dump(), "start_beat": start_beat, "skip": skip})})
         notes = self.read_take(probe, s)                    # slow part (pitch tracking) outside the lock
         if not notes:
             self.countdown(job.mode, "error", job.bars, tid,
@@ -945,9 +1028,16 @@ class Studio:
         loop = vocal_recorder.rotate_to_grid(loop, job.start_beat, total, spb)
         stamp = self._stamp()
         raw_path = vocal_recorder.save_wav(f"{tid}-{stamp}-raw.wav", loop, sr)
+        voice = analysis.analyse(loop, sr)
+        sung = sum(b - a for a, b in voice.sung) > 0.4 * sum(b - a for a, b in voice.segments)
+        kept = VoiceTake(path=str(raw_path), bpm=job.bpm, pieces=[TakePiece(start_s=0.0, end_s=n / sr, beat=0.0)],
+                         segments=[(round(a, 2), round(b, 2)) for a, b in voice.segments[:64]])
+
         def place(t) -> None:                                # the new take on its track, not styled yet
             t.raw_clip_path, t.clip_bpm, t.length_bars, t.transpose = str(raw_path), job.bpm, job.bars, 0
-            t.vocal = t.vocal or VocalConfig()
+            t.take = kept
+            if t.vocal is None:                              # nobody has asked for a sound
+                t.vocal = VocalConfig(**tools.FRESH_VOCAL) if sung else VocalConfig()
 
         s = self.store.get()
         t = s.tracks.get(tid)
@@ -1003,6 +1093,10 @@ class Studio:
                 post.append(lambda tid=t.id: self.render_vocal(tid))
 
     def render_vocal(self, track_id: str) -> None:
+        song = self.store.song
+        t = song.tracks.get(track_id)
+        if t is not None and t.raw_clip_path:                # noted now: by the time a worker is free it may be undone
+            self._asked.add(self.voice_path(t, song))
         self.pool.submit(self._render_vocal, track_id)
 
     def _render_vocal(self, tid: str) -> None:
@@ -1027,14 +1121,20 @@ class Studio:
                 out = vocal_fx.render_vocal(raw, cfg, song.model_copy(update={"bpm": t.clip_bpm or song.bpm}),
                                             t.length_bars * float(BEATS_PER_BAR), sr, t.transpose)
                 vocal_recorder.save_wav(path.name, out, sr)
-            with self.edit_lock:
-                s = self.store.get()
-                tt = s.tracks.get(tid)
-                if tt is None or not tt.raw_clip_path or self.voice_path(tt, s) != path:
-                    return                                   # superseded by a newer take, style or key
-                tt.audio_clip_path = str(path)
-                self.store.commit(s, undoable=False)
-            self.toast("success", f"{tid}: {cfg.vocal_preset.replace('_', ' ')} is in")
+            def bring_in() -> None:
+                with self.edit_lock:
+                    s = self.store.get()
+                    tt = s.tracks.get(tid)
+                    if tt is None or not tt.raw_clip_path or self.voice_path(tt, s) != path:
+                        return                               # superseded by a newer take, style or key
+                    tt.audio_clip_path = str(path)
+                    self.store.commit(s, undoable=False)
+                self.toast("success", f"{tid}: {cfg.vocal_preset.replace('_', ' ')} is in")
+
+            if t.audio_clip_path is None and self.engine.transport.playing:
+                self.bars.add(f"voice:{tid}", self._entry_bar(t), bring_in)
+            else:
+                bring_in()
         except Exception as e:
             log.exception("vocal render failed")
             self.toast("error", f"Vocal styling failed: {e}")
@@ -1042,6 +1142,41 @@ class Studio:
             if path is not None:
                 with self._voice_lock:
                     self._rendering.discard(path)
+
+    def _mend_voices(self) -> None:
+        """After going through the history or loading (call with the edit lock held): a step can be
+        older than the rendering of its voices, which was only ever put into the newest one."""
+        s = self.store.get()
+        ready = False
+        for t in s.tracks.values():
+            if t.patch.engine != "audio_loop" or not t.raw_clip_path or not Path(t.raw_clip_path).is_file():
+                continue
+            path = self.voice_path(t, s)
+            silent = not t.audio_clip_path or not Path(t.audio_clip_path).is_file()
+            if t.audio_clip_path == str(path) or not (silent or path in self._asked):
+                continue
+            if path.is_file():
+                t.audio_clip_path, ready = str(path), True
+            else:
+                self.render_vocal(t.id)
+        if ready:
+            self.store.commit(s, undoable=False)
+
+    def _entry_bar(self, t) -> int:
+        """The next bar line on which a new sung loop can come in without starting inside a word."""
+        soon = self.bars.next_bar()
+        tr = self.engine.transport
+        if soon * BEATS_PER_BAR - tr.beat < 0.35 * tr.bpm / 60.0:      # too close to make it
+            soon += 1
+        y, sr = vocal_recorder.load_mono(t.raw_clip_path)
+        bar = max(1, y.shape[0] // max(1, t.length_bars))
+        w = int(0.04 * sr)
+        loud = float(np.sqrt(np.mean(y ** 2))) + 1e-9
+        for k in range(t.length_bars):
+            line = ((soon + k) % t.length_bars) * bar
+            if np.sqrt(np.mean(np.take(y, np.arange(line - w, line), mode="wrap") ** 2)) < 0.12 * loud:
+                return soon + k
+        return soon
 
     # ------------------------------------------------------------------ latency calibration
     def calibrate(self) -> None:
@@ -1051,8 +1186,11 @@ class Studio:
         self.start_recording("calibrate", 2, "")
 
     def _finish_calibration(self, job: RecordJob, take: np.ndarray) -> None:
-        """Find the delay between the clicks we played and the clicks (or claps) the mic heard."""
+        """Find the delay between the chirps we played and the chirps (or claps) the mic heard."""
         sr = self.mic.sr
+        exact = vocal_recorder.chirp_delay(take, chirp_sound(sr)[0], job.bars * BEATS_PER_BAR, sr * 60.0 / job.bpm, sr)
+        if exact is not None:
+            return self._calibrated(job, round(exact * 1000.0, 1))
         hop = 32
         env = np.abs(take[: (take.shape[0] // hop) * hop]).reshape(-1, hop).max(axis=1)
         onset = np.maximum(0.0, np.diff(env, prepend=env[0]))
@@ -1069,11 +1207,12 @@ class Studio:
             self.countdown("calibrate", "error", job.bars, "",
                            message="Couldn't hear the clicks. Play through speakers (or hold a headphone to the mic) and retry.")
             return
-        ms = round(best * hop / sr * 1000.0)
-        settings.set("latency_ms", float(ms))
-        settings.set("calibrated_for", self._audio_path())
+        self._calibrated(job, float(round(best * hop / sr * 1000.0)))
+
+    def _calibrated(self, job: RecordJob, ms: float) -> None:
+        self._set_latency(ms)
         self.broadcast({"type": "config", "config": self.config()})
-        self.countdown("calibrate", "done", job.bars, "", progress=1.0, message=f"Latency set to {ms} ms")
+        self.countdown("calibrate", "done", job.bars, "", progress=1.0, message=f"Latency set to {ms:g} ms")
 
     # ================================================================== mixer / transport / misc
     def restore_mix_after(self, bars: int, changed: dict[str, tuple]) -> None:
@@ -1374,12 +1513,14 @@ class Studio:
                 label = label or done
                 if done is None:
                     break
+            self._mend_voices()
         if not quiet:
             self.toast("info", f"Undid: {label}" if label else "Nothing to undo")
 
     def redo(self, quiet: bool = False) -> None:
         with self.edit_lock:
             label = self.store.redo()
+            self._mend_voices()
         if not quiet:
             self.toast("info", f"Redid: {label}" if label else "Nothing to redo")
 
@@ -1399,10 +1540,9 @@ class Studio:
     def set_setting(self, key: str, value: Any) -> None:
         if key == "latency_ms":
             try:
-                settings.set("latency_ms", max(0.0, min(500.0, float(value))))
+                self._set_latency(max(0.0, min(500.0, float(value))))      # set by hand is as good as measured
             except (TypeError, ValueError):
                 return
-            settings.set("calibrated_for", self._audio_path())       # set by hand is as good as measured
         elif key == "calibrated":                                    # "not now": do not ask again for these devices
             settings.set("calibrated_for", self._audio_path())
         elif key == "low_delay":
@@ -1471,6 +1611,7 @@ class Studio:
         elif action == "load" and name:
             with self.edit_lock:
                 ok = self.store.load(name)
+                self._mend_voices()
             if ok:
                 self.agent.reset()
             self.toast("success" if ok else "error", f"Loaded “{name}”" if ok else f"Could not load “{name}”")

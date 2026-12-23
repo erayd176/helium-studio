@@ -194,6 +194,10 @@ class VocalConfig(BaseModel):
     retune_speed: float = 0.25       # 0 = instant (hard, robotic steps) .. 1 = slow and natural
     tune_to: Literal["scale", "chromatic", "chords"] = "scale"
     doubler: float = 0.0             # 0.0 - 1.0 double-tracked width
+    harmony: str = ""                # backing voices, a style of voice/tuning.py ("lush", "trio" ...), "" = just the lead
+    voice: Literal["", "female", "male"] = ""     # another singer; the backing voices go along
+    humanize: float = 0.0            # how much of the vibrato tuning leaves in
+    tighten: float = 0.0             # 0.0 - 1.0 pull the syllables onto the 16ths
     stutter_beats: float = 0.0       # 0 = off, else rhythmic gate length in beats (0.25 = 16ths)
     reverse: bool = False
 
@@ -207,7 +211,19 @@ class VocalConfig(BaseModel):
     def _formant(cls, v):
         return _clamp(v, -6.0, 6.0)
 
-    @field_validator("autotune_strength", "retune_speed", "doubler")
+    @field_validator("harmony", mode="before")
+    @classmethod
+    def _harmony(cls, v):
+        from backend.audio.voice.tuning import style_of
+        return style_of(v) or ""
+
+    @field_validator("voice", mode="before")
+    @classmethod
+    def _voice(cls, v):
+        v = str(v or "").lower()
+        return "female" if v.startswith(("f", "w", "girl")) else "male" if v.startswith(("m", "boy")) else ""
+
+    @field_validator("autotune_strength", "retune_speed", "doubler", "humanize", "tighten")
     @classmethod
     def _at(cls, v):
         return _clamp(v, 0.0, 1.0)
@@ -230,6 +246,7 @@ class HumConfig(BaseModel):
     snap: Literal["scale", "chromatic", "chords"] = "scale"
     strength: float = 1.0            # 1 = fully on the grid, 0 = exactly as performed
     start_beat: float = 0.0          # where in the loop the take began
+    skip: list[tuple[float, float]] = Field(default_factory=list)     # seconds of the take that are not the line: talking, the speakers
 
     @field_validator("grid")
     @classmethod
@@ -248,6 +265,24 @@ class HumConfig(BaseModel):
         return v if v in ("scale", "chromatic", "chords") else "scale"
 
 
+class TakePiece(BaseModel):
+    """A stretch of a recording and the beat of the loop it starts on."""
+    start_s: float
+    end_s: float
+    beat: float
+
+
+class VoiceTake(BaseModel):
+    """The whole recording a sung loop was cut from. It is never changed, so the loop can be cut,
+    moved and chopped again."""
+    path: str
+    bpm: float                       # tempo it was sung at
+    beat0: float = 0.0               # the beat of the loop at its first sample
+    live: bool = True                # sung over the running loop (else beat0 is where it was put)
+    pieces: list[TakePiece] = Field(default_factory=list)
+    segments: list[tuple[float, float]] = Field(default_factory=list)     # where in it somebody sings, seconds
+
+
 class Track(BaseModel):
     id: str                          # "chords", "bass", "piano", "arp", "drums", "perc", "lead", "vocal_1"
     role: Role = "chords"
@@ -259,6 +294,7 @@ class Track(BaseModel):
     clip_bpm: Optional[float] = None          # tempo the take was recorded at
     transpose: int = 0                        # semitones a sung loop has moved along with the key
     vocal: Optional[VocalConfig] = None
+    take: Optional[VoiceTake] = None          # the recording raw_clip_path was cut from
     # where the part came from: "" (written by Helium / a generator), "hum", "beatbox", "sample"
     origin: str = ""
     hum: Optional[HumConfig] = None

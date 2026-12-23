@@ -73,6 +73,10 @@ const VOCAL: VocalConfig = {
   doubler: 0,
   stutter_beats: 0,
   reverse: false,
+  harmony: "",
+  voice: "",
+  humanize: 0,
+  tighten: 0,
 };
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -926,7 +930,7 @@ export class MockLink implements Link {
         const changed: string[] = [];
         for (const [k, val] of Object.entries(a)) {
           if (k === "track_id" || !(k in VOCAL)) continue;
-          v[k] = val;
+          v[k] = val === "none" || val === "natural" ? "" : val;
           changed.push(k);
         }
         const preset = str("vocal_preset");
@@ -1420,6 +1424,7 @@ export class MockLink implements Link {
       triggers,
       duck: this.duck,
       mic: this.mic,
+      voice: this.held ? { midi: 57 + Math.round(2.5 + 2.5 * Math.sin(now / 900)) + 0.2 * Math.sin(now / 60), clarity: 0.95, rms: this.mic * 0.2 } : null,
       cpu: 0.18 + Math.random() * 0.04,
       underruns: 0,
       pending: false,

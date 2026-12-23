@@ -13,7 +13,7 @@ import numpy as np
 import pedalboard as pb
 
 from backend.audio.dsp import F32, RotarySpeaker, db_to_gain
-from backend.config import BLOCK_SIZE, PTT_DUCK_DB, PTT_DUCK_LOWPASS_HZ, SAMPLE_RATE
+from backend.config import BLOCK_SIZE, PTT_DUCK_DB, SAMPLE_RATE
 from backend.state.models import FXConfig
 
 _SMOOTH = ("lowpass_hz", "highpass_hz", "phaser_mix", "phaser_rate_hz", "rotary_leslie", "chorus_mix",
@@ -260,8 +260,8 @@ def soft_clip(x: np.ndarray, knee: float = 0.72, ceiling: float = 0.985) -> np.n
 
 
 class MasterBus:
-    """Glue compressor + soft-clip limiter, master volume and the push-to-talk duck
-    (-14 dB plus a soft 500 Hz low-pass so playback doesn't bleed into the mic)."""
+    """Glue compressor + soft-clip limiter, master volume and the push-to-talk duck: the loop
+    steps back but keeps its hats and snares, so it can be sung over while talking."""
 
     def __init__(self, sr: int = SAMPLE_RATE):
         self.sr = sr
@@ -271,7 +271,6 @@ class MasterBus:
             pb.Compressor(threshold_db=-13.0, ratio=2.5, attack_ms=10.0, release_ms=160.0),
             pb.Gain(gain_db=4.5),
         ])
-        self.duck_lp = pb.LowpassFilter(cutoff_frequency_hz=PTT_DUCK_LOWPASS_HZ)
         self.duck = 0.0
         self.duck_target = 0.0
         self.gain = 0.9
@@ -302,10 +301,8 @@ class MasterBus:
         else:
             d1 = d0
         if d0 > 0.0 or d1 > 0.0:
-            was_idle = d0 == 0.0
-            low = self.duck_lp.process(x, self.sr, buffer_size=n, reset=was_idle)
             d = np.linspace(d0, d1, n, dtype=F32)
-            x = (x * (1.0 - d) + low * d) * np.power(F32(10.0), d * F32(PTT_DUCK_DB / 20.0))
+            x = x * np.power(F32(10.0), d * F32(PTT_DUCK_DB / 20.0))
         self.duck = d1
         return np.clip(x, -1.0, 1.0)
 
@@ -320,4 +317,13 @@ def click_sound(accent: bool, sr: int = SAMPLE_RATE) -> np.ndarray:
     return np.stack((x, x)).astype(F32)
 
 
-__all__ = ["TrackFX", "MasterBus", "click_sound", "db_to_gain"]
+def chirp_sound(sr: int = SAMPLE_RATE) -> np.ndarray:
+    """What the latency check plays on every beat (stereo): 2 ms rising from 800 Hz to 9 kHz. Unlike
+    a beep it matches itself at one single delay, so the round trip can be read to the sample."""
+    n = int(sr * 0.002)
+    t = np.arange(n) / sr
+    x = np.sin(2 * math.pi * (800.0 * t + 0.5 * (9000.0 - 800.0) / 0.002 * t * t)) * np.hanning(n) ** 0.25 * 0.8
+    return np.stack((x, x)).astype(F32)
+
+
+__all__ = ["TrackFX", "MasterBus", "click_sound", "chirp_sound", "db_to_gain"]

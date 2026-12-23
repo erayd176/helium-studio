@@ -56,6 +56,8 @@ HELIUM_MODEL = os.getenv("HELIUM_MODEL", "gemini-helium")
 HELIUM_THINKING = os.getenv("HELIUM_THINKING", "low")          # creative composing
 HELIUM_THINKING_FAST = os.getenv("HELIUM_THINKING_FAST", "minimal")  # mix / mute edits
 HELIUM_TIMEOUT_S = float(os.getenv("HELIUM_TIMEOUT_S", "45"))
+# A hummed melody is thought about for much longer than "mute the bass"
+HELIUM_AUDIO_TIMEOUT_S = float(os.getenv("HELIUM_AUDIO_TIMEOUT_S", "150"))
 # OpenRouter holds back credit for the longest possible reply. Without a limit that is 65,536
 # tokens, and keys with little credit are refused. A command needs a few hundred.
 HELIUM_MAX_TOKENS = int(os.getenv("HELIUM_MAX_TOKENS", "16000"))
@@ -163,8 +165,8 @@ def allowed_hosts() -> frozenset[str] | None:
     return frozenset({"127.0.0.1", "localhost", "::1", HOST.lower()} | extra)
 
 # ----------------------------------------------------------------------------- PTT
-PTT_DUCK_DB = -14.0
-PTT_DUCK_LOWPASS_HZ = 500.0
+PTT_DUCK_DB = -10.0             # how far the loop steps back while you talk or sing into it
+TALK_MAX_S = 60.0               # the longest recording one press of the talk button can make
 PTT_SAMPLE_RATE = 16000         # voice commands are sent to Helium as 16 kHz mono WAV
 
 
@@ -188,11 +190,14 @@ def find_soundfont() -> Path | None:
     return None
 
 
+LATENCY_DEFAULT_MS = 60.0       # used when nobody has measured the delay and the devices do not say
+
+
 class Settings:
     """Small persisted key/value store for things the user tunes once (latency, devices)."""
 
     DEFAULTS: dict = {
-        "latency_ms": float(os.getenv("LATENCY_MS", "60")),
+        "latency_ms": float(os.getenv("LATENCY_MS") or LATENCY_DEFAULT_MS),
         "mic_source": os.getenv("MIC_SOURCE", "auto"),      # auto | studio | browser
         "output_device": os.getenv("AUDIO_OUTPUT_DEVICE") or None,
         "input_device": os.getenv("AUDIO_INPUT_DEVICE") or None,
@@ -200,6 +205,7 @@ class Settings:
         "count_in_bars": 1,
         "launch_bars": 1,                                   # scenes come in on the next multiple of this many bars
         "low_delay": False,                                 # fewer waiting blocks: for playing a keyboard
+        "latencies": {},                                    # the same per microphone and output: {path: ms}
         "calibrated_for": None,                             # the mic and speakers latency_ms was measured or set for
         "midi_map": {},                                     # what the knobs and pads of a controller do
     }

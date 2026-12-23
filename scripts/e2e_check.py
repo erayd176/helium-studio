@@ -455,6 +455,67 @@ async def run_live(port: int) -> None:
         await c.stop()
 
 
+async def run_talk(port: int) -> None:
+    """The talk button as an instrument: hum over the loop while it is held, no key needed."""
+    import websockets
+    async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=8 * 1024 * 1024) as ws:
+        c = Client(ws)
+        await c.start()
+        config = lambda: c.last.get("config", {"config": c.hello["config"]})["config"]        # noqa: E731
+        print("\n== the talk button ==")
+        await c.send(type="mic_format", sample_rate=SR, device="Desk microphone", latency_ms=12.5)
+        await c.send(type="setting", key="latency_ms", value=0)          # the simulated microphone has no acoustic delay
+        await c.wait(lambda: config()["latency_ms"] == 0 and config()["calibrated"], 4, "the setting")
+        check(config()["calibrated"], "the delay is kept for this microphone")
+        await c.tool("set_session", dict(bpm=120, key="C", mode="major", playing=True, swing=0.0,
+                                         progression=[{"chord": x} for x in ("C", "Am", "F", "G")]))
+        await c.tool("generate_groove_track", dict(track_id="pad", style_pattern="sustained_pad"))
+        await c.wait(lambda: c.tele.get("playing"), 5, "the loop")
+
+        async def hold(first: float, last: float, perform) -> dict:
+            """Hold the button between two beats and perform -> the last word about it."""
+            n = len(c.actions)
+            await c.wait(lambda: (c.beat_now() or 0) >= first, 40, f"beat {first:g}")
+            c.mic_fn = perform
+            await c.send(type="ptt", action="start")
+            await c.wait(lambda: c.beat_now() >= last, 40, f"beat {last:g}")
+            await c.send(type="ptt", action="stop")
+            await c.wait(lambda: any(a["status"] in ("done", "error") for a in c.actions[n:]), 15, "the answer")
+            c.mic_fn = None
+            return next((a for a in c.actions[n:] if a["status"] in ("done", "error")), {})
+
+        base = (int(c.beat_now() // 16) + 1) * 16.0
+        line = [(0.0, 60), (1.0, 64), (2.0, 67), (3.0, 69), (4.0, 65), (5.5, 64), (6.0, 62)]
+        seen: list[float] = []
+
+        def hum(beat: float):
+            v = c.tele.get("voice") or {}
+            if v.get("midi"):
+                seen.append(v["midi"])
+            return next((p for b, p in line if b <= beat - base < b + (0.4 if b == 5.5 else 0.85)), None)
+
+        a = await hold(base - 0.6, base + 7.3, hum)
+        t = c.song["tracks"].get("hum_1") or {"notes": [], "length_bars": 0}
+        got = [(n["beat"], n["pitch"] % 12) for n in t["notes"]]
+        check(a.get("status") == "done" and got == [(b, p % 12) for b, p in line], "a line hummed while holding the button is on its beats", str(got))
+        check(t["length_bars"] == 2, "and repeats every two bars")
+        check(len(seen) > 20 and all(any(abs(m - p) < 0.6 for _, p in line) for m in seen[4:-2:7]), "the note is shown while you sing", f"{len(seen)} looks")
+        rev = c.rev
+        a = await hold(c.beat_now() + 1, c.beat_now() + 4, lambda beat: None)
+        check(a.get("status") == "error" and c.rev == rev, "holding it in silence changes nothing", str(a.get("error")))
+        await c.send(type="tool", name="keep_sung_vocal", args={}, quiet=True)
+        ok = await c.wait(lambda: (c.song["tracks"].get("vocal_1") or {}).get("audio_clip_path"), 25, "the vocal")
+        v = c.song["tracks"].get("vocal_1") or {}
+        check(ok and v["vocal"]["harmony"] == "lush" and v["length_bars"] == 4, "the same recording kept as a vocal with a choir")
+        late = c.tele.get("underruns", 0)
+        old = v.get("audio_clip_path")
+        await c.send(type="tool", name="transform_vocal", args=dict(track_id="vocal_1", voice="female"), quiet=True)
+        ok = await c.wait(lambda: c.song["tracks"]["vocal_1"]["audio_clip_path"] != old, 25, "another singer")
+        check(ok, "make it female")
+        check_speed(c.tele.get("underruns", 0) == late, "without a dropout while it is baked", str(c.tele.get("underruns", 0) - late))
+        await c.stop()
+
+
 async def run_takes(port: int, only: str) -> None:
     """Hum, beatbox and sing over an 8-bar loop. Every bar of the loop gets its own note, so
     the result shows where in the loop each take started and whether each bar landed in place."""
@@ -625,7 +686,7 @@ async def check_local_only(port: int) -> None:
     check(refused, "a WebSocket opened by a page on another site is refused")
 
 
-PARTS = {"studio": run, "top-of-loop": run_top, "live": run_live}
+PARTS = {"studio": run, "top-of-loop": run_top, "live": run_live, "talk": run_talk}
 TAKE_PARTS = ("singing", "singing-along", "humming", "beatboxing", "whole-loop")
 
 

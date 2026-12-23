@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -52,6 +53,17 @@ def default_input_is_bluetooth() -> bool:
     return False
 
 
+@dataclass
+class Capture:
+    """One recording out of the running microphone stream, tied to the engine's clock."""
+    seq: int
+    first: int                      # mic index it starts at
+    stream: int                     # which stream it came from (a new one has a new alignment)
+    began: float
+    offset: float | None = None     # timeline sample = mic index + offset
+    stamped: bool = False           # offset was taken on the audio thread, with this capture's own audio
+
+
 class MicHub:
     def __init__(self, engine, sr: int = SAMPLE_RATE, seconds: int = 120):
         self.engine = engine
@@ -71,6 +83,11 @@ class MicHub:
         self.last_write = 0.0
         self.last_source = "none"
         self.error: str | None = None
+        self.browser_device = ""               # what the browser records with, and the delay it reports
+        self.browser_latency_ms: float | None = None
+        self._streams = 0
+        self._seq = 0
+        self._capture: Capture | None = None
 
     # ------------------------------------------------------------------ source selection
     def has_studio_input(self) -> bool:
@@ -159,6 +176,7 @@ class MicHub:
             if source != self.last_source or now - self.last_write > 1.0:
                 self._offsets.clear()                  # new stream: forget the old alignment
                 self.offset = None
+                self._streams += 1
             self.last_source = source
             pos = self.written % self.size
             end = pos + n
@@ -176,6 +194,12 @@ class MicHub:
             while dq and now - dq[0][0] > 4.0:
                 dq.popleft()
             self.offset = min(o for _, o in dq)
+            c = self._capture
+            if c is not None:
+                if not c.stamped or c.stream != self._streams:
+                    c.offset, c.stream, c.stamped = self.offset, self._streams, True
+                elif now - c.began < 4.0:              # later chunks can only show that it was earlier
+                    c.offset = min(c.offset, self.offset)
         pk = float(np.max(np.abs(x)))
         self.level = pk if pk > self.level else self.level * 0.8 + pk * 0.2
 
@@ -201,6 +225,37 @@ class MicHub:
         if self.offset is None:
             return False
         return self.written >= t + latency_samples - self.offset
+
+    # ------------------------------------------------------------------ one recording
+    def begin_capture(self) -> Capture:
+        """Start a recording at the sample that arrives next. The alignment known so far is only a
+        stand-in: the first chunk that belongs to the recording stamps it, on the audio thread."""
+        with self._lock:
+            self._seq += 1
+            self._capture = Capture(self._seq, self.written, self._streams, time.perf_counter(), self.offset)
+            return self._capture
+
+    def end_capture(self, seq: int) -> Capture | None:
+        """Stop following recording `seq`. None if another one has started since."""
+        with self._lock:
+            c = self._capture
+            if c is None or c.seq != seq:
+                return None
+            self._capture = None
+            return c
+
+    def round_trip_ms(self) -> float | None:
+        """What the devices say about their own delay, from the loop leaving the engine to the voice
+        arriving here. None when one of them does not say."""
+        out = self.engine.output_latency() * 1000.0
+        if self._stream is not None:
+            try:
+                into = float(self._stream.latency) * 1000.0
+            except Exception:  # pragma: no cover
+                return None
+        else:
+            into = self.browser_latency_ms
+        return None if not out or not into else max(5.0, min(400.0, out + into))
 
     def mark(self) -> int:
         return self.written

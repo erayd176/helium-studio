@@ -65,7 +65,7 @@ export function Banners() {
         tone: "bg-warn",
         text: (
           <>
-            To talk to Helium, paste a key from <KeyLinks />. Without one, starters, the mixer and plain commands such as “mute the bass” still work.
+            To talk to Helium, paste a key from <KeyLinks />. Without one you can still hum and beatbox, and starters, the mixer and plain commands such as “mute the bass” work.
             <span className="mt-2 block">
               <KeyForm />
             </span>

@@ -1,9 +1,8 @@
-"""Offline vocal styling: pitch / formant shifting, autotune with a retune speed, in-key
-harmony stacks, doubling, vocoder / talkbox / whisper resynthesis, rhythmic gating and a
-library of character presets. Renders a raw mono take into a loop-ready stereo clip.
+"""Offline vocal styling: a library of character presets with vocoder / talkbox / whisper
+resynthesis, doubling and rhythmic gating. Renders a raw mono take into a loop-ready stereo clip.
 
-Pitch work uses Rubber Band (via pedalboard.time_stretch) with per-sample pitch curves, so
-autotune and harmonies follow the actual sung notes instead of being fixed intervals.
+The singing itself (tuning, other voices, harmonies) is made in backend.audio.voice. Rubber Band
+(via pedalboard.time_stretch) does what has to sound like a machine, and recordings without a pitch.
 """
 from __future__ import annotations
 
@@ -13,8 +12,9 @@ import math
 import numpy as np
 import pedalboard as pb
 
-from backend.ai.music_theory import ChordTimeline, chord_tones, scale_degree_up, snap_to_scale
-from backend.audio.hum_to_midi import HOP, TRACK_SR, track_pitch
+from backend.ai.music_theory import ChordTimeline, chord_tones
+from backend.audio.voice import choir, tuning
+from backend.audio.voice.analysis import FRAME_S
 from backend.config import SAMPLE_RATE, VOICE_CONVERSION_API_KEY, VOICE_CONVERSION_WEBHOOK
 from backend.state.models import SongState, VocalConfig
 
@@ -31,7 +31,7 @@ _LIB: dict[str, tuple[str, str, str, dict]] = {
     "hard_tune": ("Hard tune", "Tuned", "Notes snap instantly: the robotic pop / trap effect.",
                   {"autotune_strength": 1.0, "retune_speed": 0.0}),
     "soft_tune": ("Soft tune", "Tuned", "Natural pitch correction nobody notices.",
-                  {"autotune_strength": 0.7, "retune_speed": 0.5}),
+                  {"autotune_strength": 0.7, "retune_speed": 0.25, "humanize": 0.6}),
     "bright_pop_female": ("Bright pop", "Tuned", "Airy, lifted, polished pop lead.",
                           {"autotune_strength": 0.5, "retune_speed": 0.3, "formant_shift": 2.0}),
     "lush_choir": ("Lush choir", "Stacks", "Your voice as a wide detuned choir in a hall.", {}),
@@ -62,15 +62,23 @@ _LIB: dict[str, tuple[str, str, str, dict]] = {
 }
 PRESETS = tuple(_LIB)
 LIBRARY = [{"id": k, "name": v[0], "cat": v[1], "about": v[2]} for k, v in _LIB.items()]
+HARMONIES = [{"id": k, "name": k.capitalize(), "about": v[0]} for k, v in tuning.STYLES.items()]
 VOCAL_CATEGORIES = ["Clean", "Tuned", "Stacks", "Robots", "Character", "Lo-fi", "Space", "Rhythm"]
 HARMONY_VOICES = ("third", "fifth", "low_third", "sixth", "octave_up", "octave_down")
 
 
 def preset_defaults(preset: str) -> dict:
-    """What choosing a preset sets (everything else goes back to neutral)."""
+    """What choosing a preset sets (everything else goes back to neutral).
+
+    Who sings and with whom is not part of a preset: a choir stays when its lead gets another
+    colour. Presets that are a stack or a machine themselves are the exception."""
     base = {"semitone_shift": 0.0, "formant_shift": 0.0, "add_harmonies": [], "autotune_strength": 0.0,
-            "retune_speed": 0.25, "tune_to": "scale", "doubler": 0.0, "stutter_beats": 0.0, "reverse": False}
-    base.update(_LIB.get(preset, _LIB["dry_studio"])[3])
+            "retune_speed": 0.25, "tune_to": "scale", "doubler": 0.0, "stutter_beats": 0.0, "reverse": False,
+            "humanize": 0.0}
+    name, cat, _, own = _LIB.get(preset, _LIB["dry_studio"])
+    if cat in ("Stacks", "Robots"):
+        base["harmony"] = ""
+    base.update(own)
     return base
 
 
@@ -94,8 +102,8 @@ def match_preset(name: str) -> str:
     return m[0] if m else "dry_studio"
 
 
-_HARMONY_STEPS = {"third": 2, "fifth": 4, "low_third": -2, "sixth": 5}
-_HARMONY_FIXED = {"octave_up": 12.0, "octave_down": -12.0}
+_IN_KEY = ("third", "fifth", "low_third", "sixth")
+_OCTAVES = {"octave_up": 12.0, "octave_down": -12.0}
 
 
 def _fit(x: np.ndarray, n: int) -> np.ndarray:
@@ -152,76 +160,10 @@ def shift_formants(x: np.ndarray, pitch, formant: float, sr: int = SAMPLE_RATE) 
     return shift(y, rest, sr, True)
 
 
-def _pitch_frames(x: np.ndarray, sr: int):
-    midi, rms, _ = track_pitch(x, sr)
-    return midi
-
-
 def _per_sample(frames: np.ndarray, n: int, sr: int) -> np.ndarray:
     """Frame-rate values -> per-sample curve (nearest frame)."""
-    idx = np.minimum(len(frames) - 1, (np.arange(n) * (TRACK_SR / sr) / HOP).astype(np.intp))
+    idx = np.minimum(len(frames) - 1, (np.arange(n) / (sr * FRAME_S)).astype(np.intp))
     return frames[idx]
-
-
-def _chord_snap(m: float, chord, key: str, mode: str) -> float:
-    """Nearest chord tone; a scale tone instead when the chord tone would be a leap."""
-    tones = chord_tones(chord, int(m) - 12, int(m) + 12)
-    if tones:
-        t = min(tones, key=lambda p: abs(p - m))
-        if abs(t - m) <= 2.2:
-            return float(t)
-    return float(snap_to_scale(m, key, mode))
-
-
-def tuning_curves(midi: np.ndarray, key: str, mode: str, voices: list[str], tune_to: str = "scale",
-                  retune_speed: float = 0.25, chords=None) -> tuple[np.ndarray, dict[str, np.ndarray]]:
-    """From the tracked pitch: the per-frame correction towards the target note, and for each
-    requested harmony voice the per-frame interval that keeps it inside the key.
-
-    The target only changes when the voice really moves to another note (vibrato does not flip
-    it). `retune_speed` 0 jumps straight onto the note; larger values glide there, so slides
-    and vibrato survive. `chords(frame) -> Chord` is needed for tune_to == "chords".
-    """
-    n = len(midi)
-    corr = np.zeros(n)
-    harm = {v: np.zeros(n) for v in voices}
-    last_h = {v: _HARMONY_FIXED.get(v, {"third": 4.0, "fifth": 7.0, "low_third": -3.0, "sixth": 9.0}.get(v, 0.0))
-              for v in voices}
-    frame_s = HOP / TRACK_SR
-    tau = max(0.0, retune_speed) * 0.22                     # seconds to cover ~63 % of the way
-    alpha = 1.0 if tau < 1e-3 else 1.0 - math.exp(-frame_s / tau)
-    target = None
-    c = 0.0
-    gap = 99
-    for i in range(n):
-        m = midi[i]
-        if np.isfinite(m):
-            if tune_to == "chromatic":
-                cand = float(round(m))
-            elif tune_to == "chords" and chords is not None:
-                cand = _chord_snap(m, chords(i), key, mode)
-            else:
-                cand = float(snap_to_scale(m, key, mode))
-            # hysteresis: stay on the current note until the voice is clearly closer to another
-            if target is None or gap > 6 or abs(m - target) > abs(m - cand) + 0.3 or abs(m - target) > 1.2:
-                target = cand
-            want = max(-3.0, min(3.0, target - m))
-            c = want if gap > 6 and alpha >= 1.0 else c + (want - c) * alpha
-            if gap > 6 and alpha < 1.0:
-                c = want * 0.35                              # a new phrase starts partly corrected
-            gap = 0
-            for v in voices:
-                if v in _HARMONY_STEPS:
-                    last_h[v] = float(scale_degree_up(int(target), _HARMONY_STEPS[v], key, mode) - target)
-        else:
-            gap += 1
-        corr[i] = c
-        for v in voices:
-            harm[v][i] = last_h[v]
-    if n > 3 and alpha < 1.0:                               # tame single-frame tracker jitter
-        pad = np.pad(corr, (1, 1), mode="edge")
-        corr = np.median(np.lib.stride_tricks.sliding_window_view(pad, 3), axis=1)
-    return corr, harm
 
 
 def _stereo(mono: np.ndarray, pan: float = 0.0, delay_ms: float = 0.0, sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -437,11 +379,31 @@ def _voice_conversion_hook(stereo: np.ndarray, sr: int, cfg: VocalConfig) -> np.
 def follows_harmony(cfg: VocalConfig) -> str:
     """What a rendered voice depends on besides its own settings: "" (nothing), "key" or "chords"."""
     preset = cfg.vocal_preset if cfg.vocal_preset in _LIB else match_preset(cfg.vocal_preset)
-    tuned = cfg.autotune_strength > 0.01 or preset in ("robot_vocoder", "talkbox") or any(
-        v in _HARMONY_STEPS for v in cfg.add_harmonies)
-    if preset == "robot_vocoder" or (tuned and cfg.tune_to == "chords"):
+    tuned = cfg.autotune_strength > 0.01 or preset in ("robot_vocoder", "talkbox") or any(v in _IN_KEY for v in cfg.add_harmonies)
+    choir_ = cfg.harmony in tuning.STYLES and any(p.step for p in tuning.STYLES[cfg.harmony][1])
+    if preset == "robot_vocoder" or choir_ or (tuned and cfg.tune_to == "chords"):
         return "chords"
     return "key" if tuned else ""
+
+
+def _unpitched(x: np.ndarray, cfg: VocalConfig, transpose: int, wobble: np.ndarray | None, voices: list[str], sr: int):
+    """Beatboxing, whispering: there is no note to tune, only a sound to move. -> (lead, backing)"""
+    pitch = cfg.semitone_shift + transpose
+    lead = shift_formants(x, pitch if wobble is None else pitch + wobble, cfg.formant_shift, sr)
+    parts = tuning.STYLES[cfg.harmony][1] if cfg.harmony in tuning.STYLES else ()
+    moves = [(12.0 * p.octave + p.cents / 100.0, p.pan, p.delay_ms, p.gain) for p in parts if p.step == 0]
+    moves += [(_OCTAVES[v], (-0.65, 0.65)[i % 2], 12.0 + 7.0 * i, 0.42) for i, v in enumerate(v for v in voices if v in _OCTAVES)]
+    if not moves:
+        return lead, None
+    return lead, np.sum([_stereo(shift(lead, st, sr), pan, late, sr) * gain for st, pan, late, gain in moves], axis=0)
+
+
+def _room(backing: np.ndarray, n: int, sr: int) -> np.ndarray:
+    """Backing voices stand a little further back."""
+    board = pb.Pedalboard([pb.HighpassFilter(140), pb.Compressor(threshold_db=-20, ratio=2.5, attack_ms=12, release_ms=160),
+                           pb.Reverb(room_size=0.55, damping=0.45, wet_level=0.16, dry_level=0.5, width=1.0)])
+    twice = np.concatenate((backing, backing), axis=1).astype(F32)
+    return loop_from_two_passes(_fit(board(twice, sr), 2 * n), n, sr)
 
 
 def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats: float, sr: int = SAMPLE_RATE,
@@ -458,7 +420,6 @@ def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats:
         x = np.ascontiguousarray(x[::-1])
     preset = cfg.vocal_preset if cfg.vocal_preset in _LIB else match_preset(cfg.vocal_preset)
     voices = [v for v in cfg.add_harmonies if v in HARMONY_VOICES]
-    formant = cfg.formant_shift
     autotune = cfg.autotune_strength
     speed = cfg.retune_speed
     if preset == "robot_vocoder":
@@ -466,35 +427,23 @@ def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats:
     if preset == "talkbox":
         autotune, speed = max(autotune, 1.0), min(speed, 0.08)
 
-    pitch = cfg.semitone_shift + transpose
-    need_pitch = autotune > 0.01 or any(v in _HARMONY_STEPS for v in voices) or preset == "talkbox"
-    corr = None
-    harm: dict[str, np.ndarray] = {}
-    midi = None
-    if need_pitch:
-        midi = _pitch_frames(x, sr) + transpose
-        chords = None
-        if cfg.tune_to == "chords":
-            tl = ChordTimeline.from_song(song)
-            beats_per_frame = HOP / TRACK_SR * song.bpm / 60.0
-            chords = lambda i: tl.chord_at((i * beats_per_frame) % max(loop_beats, 1e-6))
-        corr_f, harm_f = tuning_curves(midi, song.key, song.mode, voices, cfg.tune_to, speed, chords)
-        corr = _per_sample(corr_f, n, sr)
-        harm = {v: _per_sample(c, n, sr) for v, c in harm_f.items()}
-
-    lead_curve = pitch + (corr * autotune if corr is not None and autotune > 0.01 else 0.0)
+    wobble = None
     if preset in ("tape_wobble", "underwater"):               # slow wow plus a faster flutter
         t = np.arange(n) / sr
         depth = 0.35 if preset == "tape_wobble" else 0.2
-        lead_curve = lead_curve + depth * np.sin(2 * math.pi * 0.7 * t) + depth * 0.25 * np.sin(2 * math.pi * 5.3 * t)
-    lead = shift_formants(x, lead_curve if not np.isscalar(lead_curve) else float(lead_curve), formant, sr)
+        wobble = depth * np.sin(2 * math.pi * 0.7 * t) + depth * 0.25 * np.sin(2 * math.pi * 5.3 * t)
+    sung = choir.sing(x, sr, cfg, song, loop_beats, transpose, wobble, amount=autotune, retune_ms=speed * 220.0,
+                      extra_formant=1.5 if preset == "bright_pop_female" else 0.0)
+    if sung is not None:
+        lead, backing = sung.lead, sung.backing
+    else:
+        lead, backing = _unpitched(x, cfg, transpose, wobble, voices, sr)
 
     mix = _stereo(lead)
     if preset == "robot_vocoder":
         mix = _stereo(_vocoder(lead, song, loop_beats, sr)) * 0.85 + _stereo(lead) * 0.35
-    elif preset == "talkbox":
-        tuned = midi + (corr_f if corr is not None else 0.0) + cfg.semitone_shift
-        mix = _stereo(_talkbox(lead, tuned, sr)) * 0.95 + _stereo(lead) * 0.12
+    elif preset == "talkbox" and sung is not None:
+        mix = _stereo(_talkbox(lead, sung.melody, sr)) * 0.95 + _stereo(lead) * 0.12
     elif preset == "whisper":
         mix = _stereo(_whisper(lead, sr)) * 0.9 + _stereo(lead) * 0.1
     elif preset == "alien":
@@ -510,16 +459,8 @@ def render_vocal(raw: np.ndarray, cfg: VocalConfig, song: SongState, loop_beats:
         mix = mix + _stereo(shift(lead, 12.0, sr), -0.5, 40.0, sr) * 0.28 + _stereo(shift(lead, 12.07, sr), 0.5, 65.0, sr) * 0.28
 
     pans = [-0.65, 0.65, -0.35, 0.35, -0.8, 0.8]
-    harmony_formant = formant + (1.5 if preset == "bright_pop_female" else 0.0)
-    for i, v in enumerate(voices):
-        tune = corr * max(autotune, 0.85) if corr is not None else 0.0     # harmonies are always tuned
-        if v in _HARMONY_FIXED:
-            curve = pitch + _HARMONY_FIXED[v] + tune
-        else:
-            curve = pitch + harm[v] + tune
-        hv = shift_formants(x, curve if not np.isscalar(curve) else float(curve), harmony_formant, sr)
-        level = 0.42 if v in _HARMONY_FIXED else 0.55
-        mix = mix + _stereo(hv, pans[i % len(pans)], 12.0 + 7.0 * i, sr) * level
+    if backing is not None:
+        mix = mix + _room(backing, n, sr)
 
     if cfg.doubler > 0.01:                                    # two more "takes": detuned, late, hard left / right
         d = float(cfg.doubler)

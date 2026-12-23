@@ -481,6 +481,37 @@ input[type="range"].slider::-moz-range-thumb {
   opacity: calc(0.75 + var(--listen) * 0.25);
   transition: transform 0.09s linear;
 }
+.orb-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  transform: translateX(-50%);
+  min-width: 46px;
+  text-align: center;
+  font: 600 15px/1 var(--font-mono, ui-monospace, monospace);
+  color: var(--color-hi, #fff);
+  opacity: 0;
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+.orb-note i {
+  display: block;
+  position: relative;
+  height: 2px;
+  margin-top: 6px;
+  border-radius: 1px;
+  background: rgb(255 255 255 / 0.16);
+}
+.orb-note i::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: calc(50% + var(--off, 0) * 100% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
 .orb-spin {
   position: absolute;
   inset: 0;

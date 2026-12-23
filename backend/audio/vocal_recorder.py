@@ -39,6 +39,29 @@ def wait_and_capture(mic, job, latency_ms: float, timeout_s: float = 4.0, pre_s:
     return mic.read_timeline(job.t_start - pre, n + tail + pre, lat)
 
 
+def chirp_delay(take: np.ndarray, chirp: np.ndarray, beats: int, spb: float, sr: int) -> float | None:
+    """Seconds between the chirps the studio played on every beat and their arrival in the microphone,
+    to the sample. Normalised cross-correlation: how alike, not how loud. None when there is no clear
+    match (clapping along, for one)."""
+    from scipy import signal
+    y = signal.sosfilt(signal.butter(2, 500.0, "highpass", fs=sr, output="sos"), np.asarray(take, dtype=np.float64))
+    m = chirp.shape[0]
+    if y.shape[0] < m + int(spb):
+        return None
+    c = np.asarray(chirp, dtype=np.float64)
+    c = c / np.sqrt(np.sum(c ** 2))
+    acc = np.concatenate(([0.0], np.cumsum(y ** 2)))
+    alike = np.abs(signal.fftconvolve(y, c[::-1], "valid")) / np.sqrt(acc[m:] - acc[:-m] + 1e-7)
+    reach = int(min(0.45 * sr, spb - m))
+    starts = np.round(np.arange(beats) * spb).astype(int)
+    rows = [alike[a:a + reach] for a in starts if a + reach <= alike.shape[0]]
+    if len(rows) < 3:
+        return None
+    score = np.median(rows, axis=0)                          # a cough hits one beat, the chirp hits them all
+    k = int(np.argmax(score))
+    return k / sr if score[k] > 0.35 and score[k] > 5.0 * float(np.median(score)) else None
+
+
 def make_loop(take: np.ndarray, n: int, sr: int = SAMPLE_RATE, pre: int = 0) -> np.ndarray:
     """Seamless loop of n samples from a take laid out as [pre | n | tail].
 

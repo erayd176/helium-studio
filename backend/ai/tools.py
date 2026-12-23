@@ -21,8 +21,9 @@ from backend.audio import vocal_fx
 from backend.audio.engine import Fade
 from backend.audio.instruments import default_fx, default_mix, patch_defaults
 from backend.audio.instruments import drum_synth as D
+from backend.audio.voice import tuning
 from backend.state.models import (SCENE_SLOTS, ChordSlot, FXConfig, HumConfig, NoteEvent, Scene, SceneClip, SongState,
-                                  SynthPatch, Track, VocalConfig)
+                                  SynthPatch, TakePiece, Track, VocalConfig)
 
 log = logging.getLogger("helium.tools")
 
@@ -85,6 +86,10 @@ _PATTERN_DOC = (
     "ohh tom_low tom_mid tom_high crash ride tamb shaker cowbell conga_hi conga_lo clave. "
     "Example bass: '0:D2:0.5:110 0.75:D2:0.25:70 1.5:D3:0.5 2:C3:0.5 3.5:A2:0.5'."
 )
+
+_HARMONY = {"type": "string", "enum": ["none", *tuning.STYLES],
+            "description": "Backing voices made from the same take: " + " ".join(f"{k} = {v[0]}" for k, v in tuning.STYLES.items())}
+_VOICE = {"type": "string", "enum": ["natural", "female", "male"], "description": "Another singer: pitch, vocal tract and breath. The choir goes along."}
 
 STUDIO_TOOLS: list[dict] = [
     _fn("set_session",
@@ -207,7 +212,7 @@ STUDIO_TOOLS: list[dict] = [
     _fn("reread_hum",
         "Read a hummed (or beatboxed) take again with other settings, without recording again: looser or tighter "
         "timing, another grid, or another pitch snap.",
-        {"track_id": _TRACK, "quantize_grid": _NUM("Grid in beats (0.125, 0.25, 0.5, 1)."),
+        {"track_id": _TRACK, "quantize_grid": _NUM("Grid in beats (0.125, 0.25, 0.333 = triplets, 0.5, 1)."),
          "snap": {"type": "string", "enum": ["scale", "chromatic", "chords"], "description": "Pitch snap."},
          "strength": _NUM("0-1 timing correction.")},
         ["track_id"]),
@@ -248,7 +253,47 @@ STUDIO_TOOLS: list[dict] = [
                      "description": "What autotune aims at: the key's scale, any semitone, or the current chord."},
          "doubler": _NUM("0-1 double-tracked width."),
          "stutter_beats": _NUM("0 = off, else a rhythmic gate with this step length in beats (0.25, 0.5)."),
-         "reverse": _BOOL("Play the take backwards.")},
+         "reverse": _BOOL("Play the take backwards."),
+         "harmony": _HARMONY, "voice": _VOICE,
+         "humanize": _NUM("0-1 how much vibrato and drift tuning leaves in."),
+         "tighten": _NUM("0-1 pull the syllables onto the 16ths (0 = as sung).")},
+        ["track_id"]),
+    _fn("keep_sung_vocal",
+        "Keep singing that is IN THE ATTACHED AUDIO as a vocal loop: their real voice, tuned to the chords, with a "
+        "choir. It goes where on the loop they sang it. Also right after, for the recording before this one.",
+        {"trim_start_s": _NUM("Where the singing starts, in seconds of the audio. Omit when all of it is sung."),
+         "trim_end_s": _NUM("Where it ends. The cut is moved to the nearest gap between words."),
+         "track_id": _STR("Omit for a new slot (vocal_1, vocal_2 ...); an existing vocal id replaces that take."),
+         "start_beat": _NUM("ONLY when they say where to put it ('on bar 3' = 8). Never to correct the timing: the "
+                            "studio knows to the millisecond where it was sung."),
+         "loop_bars": _INT("Omit: as long as the loop. A smaller number repeats it more often."),
+         "harmony": _HARMONY, "voice": _VOICE,
+         "vocal_preset": {"type": "string", "enum": list(vocal_fx.PRESETS), "description": "Only if they ask for a sound."},
+         "autotune_strength": _NUM("0 = natural, 1 = fully tuned. Omit for a natural correction.")}),
+    _fn("voice_to_notes",
+        "Turn a melody that was hummed, sung or whistled, or a beat that was beatboxed, IN THE ATTACHED AUDIO (or the "
+        "recording before) into notes on an instrument: exactly what they did, pitch and timing measured by the studio.",
+        {"what": {"type": "string", "enum": ["melody", "bass", "chords", "drums"],
+                  "description": "chords = every note becomes the top of a chord."},
+         "track_id": _STR("Omit for a new slot (hum_1, beat_1 ...); an existing note track's id replaces its part."),
+         "preset": _STR("Sound or drum kit, e.g. soft_lead, synth_bass, grand_piano, 909_drums."),
+         "from_s": _NUM("Use only the audio from here (seconds), when they also talk."), "to_s": _NUM("... to here."),
+         "loop_bars": _INT("Omit: as long as the phrase (1, 2, 4 or 8 bars), repeating."),
+         "quantize_grid": _NUM("Grid in beats: 0.25 = 16ths (default), 0.5 = 8ths, 0.333 = 8th triplets, 0.125 = 32nds."),
+         "snap": {"type": "string", "enum": ["scale", "chromatic", "chords"], "description": "Pitch snap (default scale)."},
+         "strength": _NUM("0-1 timing correction: 1 = on the grid (default), 0 = free, exactly as performed.")},
+        ["what"]),
+    _fn("rearrange_vocal",
+        "Cut a sung loop differently, from the recording that was kept: chop it into a hook, move it, trim it. "
+        "Sound changes (tuning, choir, another voice) are transform_vocal.",
+        {"track_id": _TRACK,
+         "style": {"type": "string", "enum": ["chop", "stutter", "offbeat", "as_sung"],
+                   "description": "chop = syllables on a sampler rhythm, stutter = one repeats, offbeat, as_sung = back to the original."},
+         "move_beats": _NUM("Later (+) or earlier (-) by this many beats."),
+         "start_beat": _NUM("Put its first word on this beat of the loop."),
+         "trim_start_s": _NUM("New start in seconds of the recording (see sung_segments_s)."), "trim_end_s": _NUM("New end."),
+         "pieces": _STR("Your own chop: 'start-end@beat' in seconds of the recording and beats of the loop, e.g. "
+                        "'0.42-0.80@0 0.42-0.80@1 1.9-2.6@2'.")},
         ["track_id"]),
     _fn("scene",
         "Scenes are snapshots of the arrangement: which tracks play and what each one plays (verse, chorus, "
@@ -577,7 +622,11 @@ def summarize(song: SongState, extra: dict | None = None) -> dict:
         if t.patch.params:
             info["sound_tweaks"] = t.patch.params
         if t.role == "vocal":
-            info["recorded"] = bool(t.audio_clip_path)
+            info["recorded"] = bool(t.audio_clip_path or t.raw_clip_path)
+            if t.take is not None:
+                info["sung_segments_s"] = [list(x) for x in t.take.segments[:24]]
+                if len(t.take.pieces) > 1:
+                    info["pieces"] = " ".join(f"{p.start_s:.2f}-{p.end_s:.2f}@{p.beat:g}" for p in t.take.pieces[:16])
             if t.vocal:
                 info["vocal"] = t.vocal.model_dump()
         if abs(t.pan) > 0.01:
@@ -1312,8 +1361,7 @@ def t_record_vocal(ctx: Ctx, a: dict) -> str:
         raise ToolError(f"'{tid}' is an instrument track. Omit track_id for a new vocal slot.")
     if track is None:
         track = Track(id=tid, role="vocal", patch=SynthPatch(engine="audio_loop", preset="vocal"),
-                      fx=FXConfig(**default_fx("audio_loop", "vocal", "vocal")), vocal=VocalConfig(),
-                      **default_mix("vocal"))
+                      fx=FXConfig(**default_fx("audio_loop", "vocal", "vocal")), **default_mix("vocal"))
         song.tracks[tid] = track
         track.length_bars = bars
     studio = ctx.studio
@@ -1328,23 +1376,32 @@ _HARMONY_WORDS = {"third": "third", "3rd": "third", "thirds": "third", "fifth": 
                   "octave_down": "octave_down", "low_octave": "octave_down", "sub": "octave_down"}
 
 
-def t_transform_vocal(ctx: Ctx, a: dict) -> str:
-    song = ctx.song
-    tid = norm_id(a.get("track_id"))
+# singing nobody has asked a sound for: corrected like in a studio, on the chords, with a choir
+FRESH_VOCAL = {"vocal_preset": "soft_tune", "autotune_strength": 0.7, "retune_speed": 0.2, "humanize": 0.5, "tune_to": "chords",
+               "harmony": "lush"}
+
+
+def _vocal(song: SongState, track_id: Any) -> Track:
+    tid = norm_id(track_id)
     track = song.tracks.get(tid) if tid else None
     if track is None or track.patch.engine != "audio_loop":
         vocals = [t for t in song.tracks.values() if t.patch.engine == "audio_loop"]
         track = next((t for t in vocals if tid and (tid in t.id or t.id in tid)), vocals[-1] if vocals else None)
     if track is None:
         raise ToolError("no vocal track yet. Record one first with record_vocal_loop.")
-    cfg = (track.vocal or VocalConfig()).model_dump()
+    return track
+
+
+def _style(cfg: dict, a: dict) -> VocalConfig:
+    """The settings of a vocal with what a tool call asks for on top."""
+    cfg = dict(cfg)
     preset = _s(a, "vocal_preset")
     if preset:
         pid = vocal_fx.match_preset(preset)
         cfg.update(vocal_fx.preset_defaults(pid))        # a preset is a whole look; fields below fine-tune it
         cfg["vocal_preset"] = pid
     for k, lo, hi in (("semitone_shift", -12, 12), ("formant_shift", -6, 6), ("autotune_strength", 0, 1),
-                      ("retune_speed", 0, 1), ("doubler", 0, 1), ("stutter_beats", 0, 4)):
+                      ("retune_speed", 0, 1), ("doubler", 0, 1), ("stutter_beats", 0, 4), ("humanize", 0, 1), ("tighten", 0, 1)):
         v = _f(a, k, lo, hi)
         if v is not None:
             cfg[k] = v
@@ -1365,7 +1422,21 @@ def t_transform_vocal(ctx: Ctx, a: dict) -> str:
             if w and w not in voices:
                 voices.append(w)
         cfg["add_harmonies"] = voices
-    new_cfg = VocalConfig(**cfg)
+    if a.get("harmony") is not None:
+        style = tuning.style_of(a["harmony"])
+        if style is None:
+            raise ToolError(f"no harmony '{a['harmony']}'. Styles: none, {', '.join(tuning.STYLES)}")
+        cfg["harmony"] = style
+        if not style:
+            cfg["add_harmonies"] = []
+    if a.get("voice") is not None:
+        cfg["voice"] = a["voice"]
+    return VocalConfig(**cfg)
+
+
+def t_transform_vocal(ctx: Ctx, a: dict) -> str:
+    track = _vocal(ctx.song, a.get("track_id"))
+    new_cfg = _style((track.vocal or VocalConfig()).model_dump(), a)
     if track.vocal is not None and new_cfg == track.vocal:
         return f"vocal '{track.id}' unchanged ({new_cfg.vocal_preset})"
     track.vocal = new_cfg
@@ -1376,12 +1447,138 @@ def t_transform_vocal(ctx: Ctx, a: dict) -> str:
         when = "rendering now"
     else:
         when = "will apply as soon as the take is recorded"
-    c = track.vocal
+    return f"vocal '{track.id}': {_describe(track.vocal)} ({when})"
+
+
+def _describe(c: VocalConfig) -> str:
     extra = "".join([f", doubler {c.doubler:g}" if c.doubler else "", f", stutter {c.stutter_beats:g} beats" if c.stutter_beats else "",
                      ", reversed" if c.reverse else ""])
-    return (f"vocal '{track.id}': {c.vocal_preset}, pitch {c.semitone_shift:+g}, formant {c.formant_shift:+g}, "
-            f"harmonies {c.add_harmonies or 'none'}, autotune {c.autotune_strength:g} (speed {c.retune_speed:g}, "
-            f"to {c.tune_to}){extra} ({when})")
+    who = f", {c.voice} voice" if c.voice else ""
+    singers = " + ".join(([c.harmony] if c.harmony else []) + c.add_harmonies) or "none"
+    return (f"{c.vocal_preset}{who}, pitch {c.semitone_shift:+g}, formant {c.formant_shift:+g}, "
+            f"harmonies {singers}, autotune {c.autotune_strength:g} (speed {c.retune_speed:g}, to {c.tune_to}){extra}")
+
+
+# ---- what the talk button recorded
+_PLACES = re.compile(r"\b(bars?|beats?|start|begin\w*|downbeat|top|first|second|third|fourth|last|end|place|put|move|shift|later|earlier|"
+                     r"takte?s?|schl[aä]ge?|anfang|eins|ende|erste\w*|zweite\w*|dritte\w*|vierte\w*|leg\w*|schieb\w*|"
+                     r"[oö]l[cç][uü]\w*|vuru[sş]\w*|ba[sş][ıi]na|ba[sş]tan?|sonuna|koy|kayd[ıi]r\w*)\b", re.I)
+
+
+def _asked_beat(ctx: Ctx, a: dict) -> float | None:
+    """`start_beat`, unless the model made it up: singing over the loop has its place already."""
+    beat = _f(a, "start_beat", 0.0, 256.0)
+    now = ctx.studio.desk.now
+    if beat is not None and now is not None and now.live and now.words and not _PLACES.search(now.words):
+        log.info("ignored start_beat %g: nobody asked for a place (%r)", beat, now.words)
+        return None
+    return beat
+
+
+def t_keep_vocal(ctx: Ctx, a: dict) -> str:
+    song, desk = ctx.song, ctx.studio.desk
+    desk.need()
+    tid = norm_id(a.get("track_id"))
+    track = song.tracks.get(tid) if tid else None
+    if track is not None and track.patch.engine != "audio_loop":
+        raise ToolError(f"'{tid}' is an instrument track. Omit track_id for a new vocal slot.")
+    fresh = track is None
+    if track is None:
+        track = Track(id=tid or _slot_id(song, "vocal"), role="vocal", patch=SynthPatch(engine="audio_loop", preset="vocal"),
+                      fx=FXConfig(**default_fx("audio_loop", "vocal", "vocal")), **default_mix("vocal"))
+    where = desk.to_vocal(song, track, _f(a, "trim_start_s", 0.0), _f(a, "trim_end_s", 0.0), _asked_beat(ctx, a),
+                          _i(a, "loop_bars", 1, MAX_VOCAL_BARS))
+    base = VocalConfig(**FRESH_VOCAL) if fresh or track.vocal is None else track.vocal
+    track.vocal = _style(base.model_dump(), a)
+    track.muted = False
+    song.tracks[track.id] = track
+    ctx.dirty = True
+    ctx.post.append(lambda studio=ctx.studio, t=track.id: studio.render_vocal(t))
+    return f"'{track.id}': {where}. {_describe(track.vocal)} (rendering, comes in by itself)"
+
+
+def t_voice_to_notes(ctx: Ctx, a: dict) -> str:
+    song, desk = ctx.song, ctx.studio.desk
+    heard = desk.need().voice.kind
+    what = (_s(a, "what") or ("drums" if heard == "percussive" else "melody")).lower()
+    if what not in ("melody", "bass", "chords", "drums"):
+        what = "melody"
+    drums = what == "drums"
+    tid = norm_id(a.get("track_id"))
+    track = song.tracks.get(tid) if tid else None
+    if track is not None and (track.patch.engine == "audio_loop" or (track.role in ("drums", "percussion")) != drums):
+        raise ToolError(f"'{tid}' cannot play that. Omit track_id for a new slot.")
+    preset = _s(a, "preset")
+    new = track is None
+    if new:
+        tid = tid or _slot_id(song, "beat" if drums else "hum")
+        role = what
+        if preset is None:
+            taken = sum(1 for t in song.tracks.values() if t.origin == "hum")
+            preset = {"drums": "live_drums", "bass": "synth_bass", "chords": "grand_piano"}.get(what, _HUM_SOUNDS[taken % len(_HUM_SOUNDS)])
+        track, _ = upsert_track(song, tid, role, lib.resolve_sound("drum_synth" if drums and preset == "live_drums" else None, preset, role))
+    elif preset:
+        sound = lib.resolve_sound(None, preset, track.role)
+        if _sound_key(sound) != _patch_key(track.patch):
+            _set_sound(track, sound)
+    try:
+        notes = desk.to_notes(song, track, what, _hum_cfg(track, a), _f(a, "from_s", 0.0), _f(a, "to_s", 0.0), _i(a, "loop_bars", 1, 16))
+    except ToolError:
+        if new:
+            song.tracks.pop(track.id, None)
+        raise
+    ctx.dirty = True
+    return (f"'{track.id}' ({sound_name(track.patch.engine, track.patch.preset)}): {len(notes)} {'hits' if drums else 'notes'} over "
+            f"{track.length_bars} bars, as {'beatboxed' if drums else 'sung'}")
+
+
+def _parse_pieces(text: Any, total: float) -> list[TakePiece]:
+    out = []
+    for a_, b_, at in re.findall(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*@\s*(\d+(?:\.\d+)?)", str(text or "")):
+        if float(b_) - float(a_) >= 0.03:
+            out.append(TakePiece(start_s=float(a_), end_s=float(b_), beat=float(at) % total))
+    return out[:128]
+
+
+def t_rearrange_vocal(ctx: Ctx, a: dict) -> str:
+    track, desk = _vocal(ctx.song, a.get("track_id")), ctx.studio.desk
+    if track.take is None:
+        raise ToolError(f"the recording of '{track.id}' was not kept. Newer takes can be cut again.")
+    tk = track.take.model_copy()
+    total, bps = track.length_bars * 4.0, tk.bpm / 60.0
+    did = []
+    style = (_s(a, "style") or "").lower().replace(" ", "_")
+    start, end = _f(a, "trim_start_s", 0.0), _f(a, "trim_end_s", 0.0)
+    pieces = _parse_pieces(a.get("pieces"), total)
+    if a.get("pieces") and not pieces:
+        raise ToolError("no valid pieces. Use 'start-end@beat', e.g. '0.42-0.80@0 1.9-2.6@2'.")
+    if pieces:
+        tk.pieces = pieces
+        did.append(f"{len(pieces)} pieces")
+    elif style in desk.CHOPS:
+        tk.pieces = desk.chopped(track, style)
+        did.append(f"{style}: {len(tk.pieces)} pieces")
+    elif style == "as_sung" or start is not None or end is not None:
+        a0 = start if start is not None else min((x[0] for x in tk.segments), default=0.0)
+        b0 = end if end is not None else max((x[1] for x in tk.segments), default=a0 + 1.0)
+        if b0 - a0 < 0.05:
+            raise ToolError("the end has to come after the start")
+        tk.pieces = [TakePiece(start_s=a0, end_s=b0, beat=(tk.beat0 + a0 * bps) % total)]
+        did.append("as it was sung" if style == "as_sung" else f"{a0:.2f} to {b0:.2f} s")
+    move = _f(a, "move_beats", -128.0, 128.0)
+    at = _f(a, "start_beat", 0.0, 256.0)
+    if at is not None and tk.pieces:
+        move = (move or 0.0) + at - tk.pieces[0].beat
+    if move:
+        tk.pieces = [p.model_copy(update={"beat": round((p.beat + move) % total, 4)}) for p in tk.pieces]
+        did.append(f"moved to beat {round(tk.pieces[0].beat, 2):g}")
+    if not did:
+        raise ToolError("say what to do: style, pieces, trim_start_s / trim_end_s, move_beats or start_beat")
+    track.take = tk
+    desk.lay(track)
+    ctx.dirty = True
+    ctx.post.append(lambda studio=ctx.studio, t=track.id: studio.render_vocal(t))
+    return f"vocal '{track.id}' cut again: {', '.join(did)} (rendering now)"
 
 
 def t_scene(ctx: Ctx, a: dict) -> str:
@@ -1632,6 +1829,9 @@ TOOL_IMPL: dict[str, Callable[[Ctx, dict], str]] = {
     "sample_voice": t_sample_voice,
     "record_vocal_loop": t_record_vocal,
     "transform_vocal": t_transform_vocal,
+    "keep_sung_vocal": t_keep_vocal,
+    "voice_to_notes": t_voice_to_notes,
+    "rearrange_vocal": t_rearrange_vocal,
     "scene": t_scene,
     "fade": t_fade,
     "set_loop_length": t_loop_length,

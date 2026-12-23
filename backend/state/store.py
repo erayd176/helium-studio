@@ -125,6 +125,8 @@ def _relink(song: SongState) -> None:
     for t in song.tracks.values():
         t.audio_clip_path, t.raw_clip_path = find(t.audio_clip_path), find(t.raw_clip_path)
         t.sample_path = find(t.sample_path)
+        if t.take is not None:
+            t.take = t.take.model_copy(update={"path": find(t.take.path)})
 
 
 class StateStore:

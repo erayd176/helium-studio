@@ -25,6 +25,7 @@ export interface Live {
   queued: { slot: string; bars: number } | null;
   fades: FadeInfo[];
   liveRec: { on: boolean; seconds: number } | null;
+  voice: { midi: number | null; clarity: number; rms: number } | null;
 }
 
 const NO_FADES: FadeInfo[] = [];
@@ -49,6 +50,7 @@ export const live: Live = {
   queued: null,
   fades: NO_FADES,
   liveRec: null,
+  voice: null,
 };
 
 /** Note-ons waiting for the stage to pick them up (drained once per rendered frame). */
@@ -79,6 +81,7 @@ export function pushTelemetry(m: Telemetry): void {
   live.queued = m.queued ?? null;
   live.fades = m.fades?.length ? m.fades : NO_FADES;
   live.liveRec = m.live_rec ?? null;
+  live.voice = m.voice ?? null;
   const tr = m.triggers;
   if (tr && tr.length) {
     for (let i = 0; i < tr.length && triggerQueue.length < MAX_QUEUE; i++) triggerQueue.push(tr[i]);
@@ -97,6 +100,7 @@ export function resetLive(): void {
   live.queued = null;
   live.fades = NO_FADES;
   live.liveRec = null;
+  live.voice = null;
   triggerQueue.length = 0;
   listeners.forEach((l) => l(live));
 }

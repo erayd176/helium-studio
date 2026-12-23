@@ -85,6 +85,24 @@ export interface VocalConfig {
   /** 0 = off, else rhythmic gate length in beats */
   stutter_beats: number;
   reverse: boolean;
+  /** backing voices made from the same take: an id of Catalog.harmonies, "" = just the lead */
+  harmony: string;
+  /** another singer, "" = as recorded */
+  voice: "" | "female" | "male";
+  /** 0-1 how much vibrato tuning leaves in */
+  humanize: number;
+  /** 0-1 how firmly syllables are pulled onto the sixteenths */
+  tighten: number;
+}
+
+/** The recording a sung loop was cut from. It is kept, so the loop can be cut again. */
+export interface VoiceTake {
+  path: string;
+  bpm: number;
+  beat0: number;
+  live: boolean;
+  pieces: { start_s: number; end_s: number; beat: number }[];
+  segments: [number, number][];
 }
 
 /** How a hummed / beatboxed take was read into notes (it can be re-read with other settings). */
@@ -116,6 +134,7 @@ export interface Track {
   raw_clip_path: string | null;
   clip_bpm: number | null;
   vocal: VocalConfig | null;
+  take?: VoiceTake | null;
   /** "" = written by Helium or a generator, "hum" = hummed line, "beatbox" = beatboxed drums,
    *  "sample" = plays a sampled voice note (engine voice_sampler) */
   origin: TrackOrigin;
@@ -276,6 +295,8 @@ export interface Catalog {
   style_info: StyleInfo[];
   vocal_presets: string[];
   vocal_library: VocalPresetInfo[];
+  /** styles of backing voices */
+  harmonies?: { id: string; name: string; about: string }[];
   starters: Starter[];
 }
 
@@ -338,6 +359,8 @@ export interface Telemetry {
   fades?: FadeInfo[];
   /** the performance being recorded; on = false while it waits for the bar line */
   live_rec?: { on: boolean; seconds: number } | null;
+  /** what the microphone hears while you talk, sing or record; midi = null when it has no pitch */
+  voice?: { midi: number | null; clarity: number; rms: number } | null;
 }
 
 export interface StateMsg {
@@ -537,4 +560,5 @@ export type ClientMsg =
   /** checks the key with its service and keeps it on this computer; "" forgets it */
   | { type: "api_key"; key: string }
   | { type: "ai"; action: "reset" }
-  | { type: "mic_format"; sample_rate: number };
+  /** `device` and `latency_ms`: which microphone the browser uses and the delay it reports */
+  | { type: "mic_format"; sample_rate: number; device?: string; latency_ms?: number | null };

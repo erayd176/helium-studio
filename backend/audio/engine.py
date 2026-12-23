@@ -249,6 +249,7 @@ class AudioEngine:
         self._clip_cache: dict[tuple, np.ndarray] = {}
 
         self.timeline = 0                                    # samples rendered since start
+        self.clock = (0, 0.0)                                # timeline and beat that belong together, for other threads
         self.triggers: collections.deque = collections.deque(maxlen=512)
         self.bands = np.zeros(N_BANDS)
         self.master_level = 0.0
@@ -416,6 +417,7 @@ class AudioEngine:
                 log.exception("render block failed")
                 item = (np.zeros((self.n, 2), dtype=F32), self.timeline)
                 self.timeline += self.n
+                self.clock = (self.timeline, self.transport.beat)
             while self._running:
                 try:
                     self._q.put(item, timeout=0.1)
@@ -938,6 +940,7 @@ class AudioEngine:
             self.bands = np.maximum(b, self.bands * 0.82)
 
         self.timeline += n
+        self.clock = (self.timeline, tr.beat)      # the beat alone moves on early in a block
         load = (time.perf_counter() - t0) / (n / self.sr)
         self.cpu += (load - self.cpu) * 0.05
         if load > self.cpu_peak:

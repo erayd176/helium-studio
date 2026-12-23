@@ -193,12 +193,14 @@ class Client:
                 k = min(n, hit_buf.size)
                 x[:k] += hit_buf[:k]
                 hit_buf = hit_buf[k:]
+            nxt += n / SR
+            early = nxt - time.perf_counter()
+            if early > 0:                                    # a sound can only be handed over once it is over;
+                await asyncio.to_thread(time.sleep, early)   # asyncio's own timers fire up to 16 ms early on Windows
             try:
                 await self.ws.send(x.astype("<f4").tobytes())
             except Exception:
                 return
-            nxt += n / SR
-            await asyncio.sleep(max(0.0, nxt - time.perf_counter()))
 
     async def take(self, action: str, bars, perform, track_id: str | None = None, timeout: float = 40.0, trigger=None) -> dict:
         """Press the take key (or call `trigger` instead), perform during the recording, wait for the result."""

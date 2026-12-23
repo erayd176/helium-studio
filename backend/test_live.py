@@ -781,6 +781,13 @@ def midi() -> None:
     st.midi_command("arm", "bass")
     check(st.armed == "bass", "another track can be armed")
     st.midi_command("arm", "keys")
+    seen: list[float] = []
+    fader = r.eng._fader
+    r.eng._fader = lambda *a: (seen.append(st.audible_beat()), fader(*a))[1]
+    before = st.audible_beat()
+    r.blocks(1)
+    r.eng._fader = fader
+    check(bool(seen) and set(seen) == {before} and st.audible_beat() > before, "the beat others are told does not run ahead inside a block", f"{before:.3f} {sorted(set(seen))}")
     st.played.clear()
     tune = {32.0: 60, 33.0: 64, 34.52: 67, 36.0: 72, 39.98: 60}                              # the last one a hair before the loop comes round
     for beat, pitch in tune.items():

@@ -39,7 +39,7 @@ from backend.state.models import HumConfig, SongState, VocalConfig
 from backend.state.store import StateStore
 
 log = logging.getLogger("helium.studio")
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 ACTIVITY_LOG = config.DATA_DIR / "activity.jsonl"
 KEEP_ACTIONS = 60
 VOICE_RENDER = 1             # raise it when a vocal chain changes, so old renders are not reused
@@ -1151,8 +1151,9 @@ class Studio:
             self._midi_changed()
 
     def _strip(self, n: int):
-        """The n-th channel strip, as the mixer shows them."""
-        tracks = list(self.store.song.tracks.values())
+        """The n-th channel strip, as the mixer shows them: the band, hummed parts, sung loops
+        (frontend/src/lib/strips.ts)."""
+        tracks = sorted(self.store.song.tracks.values(), key=lambda t: 2 if t.role == "vocal" else 1 if t.origin else 0)
         return tracks[n - 1] if 1 <= n <= len(tracks) else None
 
     def _midi_value(self, target: str) -> float | None:

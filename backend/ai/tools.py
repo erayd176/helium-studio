@@ -262,11 +262,11 @@ STUDIO_TOOLS: list[dict] = [
         ["action"]),
     _fn("fade",
         "Moves that take several bars and start on the next bar line: fades, filter moves and build-ups.",
-        {"action": {"type": "string", "enum": list(_FADES),
+        {"action": {"type": "string", "enum": [*_FADES, "stop"],
                     "description": "fade_in: up from silence (unmutes). fade_out: down to silence, then muted; for the "
                                    "whole mix it ends the song and stops. open_filter / close_filter: the low-pass opens or "
                                    "shuts. filter_sweep: down and back up. build_up: the lows drain out and slam back on the "
-                                   "bar after the last one (before a drop)."},
+                                   "bar after the last one (before a drop). stop: call off what is moving."},
          "track_ids": {"type": "array", "items": {"type": "string"}, "description": "Tracks. Omit for the whole mix."},
          "bars": _INT("How many bars it takes (default 4).")},
         ["action"]),
@@ -1470,9 +1470,15 @@ def t_scene(ctx: Ctx, a: dict) -> str:
 def t_fade(ctx: Ctx, a: dict) -> str:
     """A move over several bars. It starts on the next bar line and the engine rides it."""
     song = ctx.song
-    kind = _FADES.get(re.sub(r"[\s\-]+", "_", (_s(a, "action") or "").lower()))
+    action = re.sub(r"[\s\-]+", "_", (_s(a, "action") or "").lower())
+    if action in ("stop", "cancel"):
+        if not ctx.studio.engine.fades():
+            raise ToolError("no fade is running")
+        ctx.post.append(ctx.studio.cancel_fades)
+        return "stopped the fade"
+    kind = _FADES.get(action)
     if kind is None:
-        raise ToolError(f"unknown action. Use one of: {', '.join(_FADES)}")
+        raise ToolError(f"unknown action. Use one of: {', '.join(_FADES)}, stop")
     if not song.tracks:
         raise ToolError("nothing to fade yet")
     bars = _i(a, "bars", 1, 32) or 4

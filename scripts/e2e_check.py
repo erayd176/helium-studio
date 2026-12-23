@@ -74,6 +74,7 @@ class Client:
         self.rec_at = 0.0
         self.armed_left = 0.0
         self.actions: list[dict] = []
+        self.last: dict[str, dict] = {}         # newest message of the kinds that are only looked up
         self.mic_fn = None                      # beat -> midi pitch (None = silence) / ("hit", kind)
         self._phase = 0.0
         self._task = None
@@ -113,6 +114,8 @@ class Client:
                 self.toasts.append(m)
             elif k == "ai_action":
                 self.actions.append(m)
+            elif k in ("config", "midi", "key_result", "export"):
+                self.last[k] = m
 
     async def send(self, **msg):
         await self.ws.send(json.dumps(msg))
@@ -401,6 +404,57 @@ async def run_top(port: int) -> None:
         await c.stop()
 
 
+async def run_live(port: int) -> None:
+    """What a set needs: scenes on the next four bars, build-ups, recording it, MIDI, the key form."""
+    import urllib.request
+
+    import websockets
+    async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=8 * 1024 * 1024) as ws:
+        c = Client(ws)
+        await c.start()
+        config = lambda: c.last.get("config", {"config": c.hello["config"]})["config"]        # noqa: E731
+        print("\n== a set ==")
+        await c.send(type="starter", id="house")
+        await c.wait(lambda: len(c.song["tracks"]) > 2 and c.tele.get("playing"), 15, "the starter")
+        tid = next(iter(c.song["tracks"]))
+        await c.tool("scene", dict(action="save", slot=1))
+        await c.send(type="mix", track_id=tid, muted=True)
+        await c.wait(lambda: c.song["tracks"][tid]["muted"], 4, "a mute")
+        await c.tool("scene", dict(action="save", slot=2))
+        await c.send(type="setting", key="launch_bars", value=4)
+        await c.wait(lambda: config()["launch_bars"] == 4, 4, "the setting")
+        await c.wait(lambda: c.tele["bar"] % 4 == 1 and c.tele["beat"] < 2, 12, "bar two")
+        await c.send(type="hotkey", action="record")
+        await c.send(type="tool", name="scene", args=dict(action="launch", slot=1), quiet=True)
+        ok = await c.wait(lambda: c.tele.get("queued"), 3, "the queue")
+        check(ok and c.tele["queued"]["bars"] == 3 and c.song["scene"] == "2", "a scene launched in bar two waits for bar five", str(c.tele.get("queued")))
+        await c.wait(lambda: c.song["scene"] == "1", 12, "the scene")
+        check(c.tele["bar"] % 4 in (0, 3) and not c.song["tracks"][tid]["muted"], "and comes in there", f"bar {c.tele['bar'] + 1}")
+        await c.send(type="tool", name="fade", args=dict(action="build_up", bars=2), quiet=True)
+        check(await c.wait(lambda: any(f["kind"] == "build" and f["progress"] > 0.1 for f in c.tele.get("fades") or []), 5, "the build-up"), "a build-up over two bars")
+        rec = c.tele.get("live_rec")
+        check(bool(rec and rec["on"] and rec["seconds"] > 1), "the set is being recorded", str(rec))
+        await c.send(type="hotkey", action="record")
+        await c.wait(lambda: "export" in c.last, 10, "the recording")
+        files = [f for f in c.last.get("export", {}).get("files", []) if f["kind"] == "live"]
+        wav = b""
+        if files:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{files[0]['url']}", timeout=5) as r:
+                wav = r.read()
+        check(wav[:4] == b"RIFF" and len(wav) > 400_000, "and can be downloaded", f"{len(wav) / 1e6:.1f} MB")
+        await c.send(type="midi", action="learn", target="fader:1")
+        check(await c.wait(lambda: c.last.get("midi", {}).get("learning") == "fader:1", 3, "midi"), "MIDI learn waits for a control")
+        await c.send(type="midi", action="learn", target=None)
+        await c.send(type="api_key", key="hello")
+        check(await c.wait(lambda: c.last.get("key_result", {}).get("ok") is False, 3, "the answer"), "something that is not a key is refused without asking anyone")
+        await c.send(type="setting", key="low_delay", value=True)
+        await c.wait(lambda: config()["low_delay"], 3, "low delay")
+        late = c.tele.get("underruns", 0)
+        await asyncio.sleep(3)
+        check_speed(c.tele.get("underruns", 0) == late, "low delay without dropouts", str(c.tele.get("underruns", 0) - late))
+        await c.stop()
+
+
 async def run_takes(port: int, only: str) -> None:
     """Hum, beatbox and sing over an 8-bar loop. Every bar of the loop gets its own note, so
     the result shows where in the loop each take started and whether each bar landed in place."""
@@ -571,7 +625,7 @@ async def check_local_only(port: int) -> None:
     check(refused, "a WebSocket opened by a page on another site is refused")
 
 
-PARTS = {"studio": run, "top-of-loop": run_top}
+PARTS = {"studio": run, "top-of-loop": run_top, "live": run_live}
 TAKE_PARTS = ("singing", "singing-along", "humming", "beatboxing", "whole-loop")
 
 

@@ -332,6 +332,13 @@ def fades() -> None:
     lo, hi = level("pad", 28.2, 30), level("pad", 34, 36)
     after = level("pad", 37, 39)
     check(not r.song.tracks["pad"].muted and 0 < lo < hi < after * 1.6 and not r.eng.fades(), "up over two bars", f"{lo:.4f} {hi:.4f} {after:.4f}")
+    r.tool("fade", action="filter_sweep", track_ids=["pad"], bars=8)
+    r.to_beat(41)
+    moving = [f["track"] for f in r.eng.fades()]
+    res = r.tool("fade", action="stop")
+    r.blocks(2)
+    check(moving == ["pad"] and res["ok"] and not r.eng.fades(), "stop calls off what is moving", res["result"])
+    check(not r.tool("fade", action="stop")["ok"], "and says so when nothing moves")
     r.tool("fade", action="fade_out", track_ids=["bass"], bars=8)
     r.to_beat(50)
     r.st.undo()
@@ -718,6 +725,12 @@ def midi() -> None:
             r.blocks(1)
             time.sleep(0.002)
 
+    hum = r.song.tracks["lead"].model_copy(update={"id": "hum_1", "origin": "hum"})
+    song = st.store.get()
+    song.tracks = {"hum_1": hum, **song.tracks}
+    st.commit(song, label="a hummed part, made first")
+    check(st._strip(1).id == "drums" and st._strip(len(song.tracks)).id == "hum_1", "strips are numbered as on screen: the band first", str([st._strip(i + 1).id for i in range(len(song.tracks))]))
+    st.undo(quiet=True)
     st.midi_command("learn", "fader:2")
     check(st.midi_msg()["learning"] == "fader:2", "a control waits to be taught")
     send("control_change", channel=0, control=21, value=5)

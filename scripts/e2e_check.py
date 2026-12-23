@@ -266,8 +266,8 @@ async def run(port: int) -> None:
         print("\n== hum a line through the (simulated) browser microphone ==")
         line = {0: 69, 1: 72, 2: 76, 3: 74, 4: 72, 5: 69, 6: 67, 7: 69}      # A C E D C A G A, one note per beat
 
-        def hum(beat):
-            b = beat % 8
+        def hum(beat):                                       # 30 ms behind the beat, as people are
+            b = (beat - 0.05) % 8
             return line[int(b)] if (b % 1.0) < 0.8 else None
         cd = await c.take("hum", 2, hum)
         t = c.song["tracks"].get("hum_1")
@@ -283,7 +283,8 @@ async def run(port: int) -> None:
         n_before = len(c.song["tracks"]["hum_1"]["notes"])
         await c.tool("reread_hum", dict(track_id="hum_1", quantize_grid=0.25, snap="scale", strength=0.0))
         loose = [n["beat"] for n in c.song["tracks"]["hum_1"]["notes"]]
-        check(len(loose) == n_before and any(abs(b - round(b)) > 0.005 for b in loose), "re-read with the original timing (no new recording)",
+        # 0.05 beats late, and up to 0.033 more: the microphone sends 20 ms at a time, and a note starts with a chunk
+        check(len(loose) == n_before and all(0.02 < b - round(b) < 0.12 for b in loose), "re-read with the original timing (no new recording)",
               " ".join(f"{b:.2f}" for b in loose))
 
         print("\n== beatbox ==")

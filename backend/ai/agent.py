@@ -11,19 +11,25 @@ one - the state snapshot in every turn carries everything the model needs.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import logging
 import re
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import Any, Callable
 
 from backend import config
 from backend.ai import grooves, tools
+from backend.ai.quick import quick_command, quick_reply
 from backend.audio import instruments, vocal_fx
 
 log = logging.getLogger("helium.agent")
 
+NO_KEY = "Helium needs a key. Open the settings and paste one from Google AI Studio or OpenRouter."
 MAX_ROUNDS = 4
 CHAIN_TURNS = 14
 
@@ -193,6 +199,93 @@ def _parse_heard(text: str) -> tuple[str, str]:
     return heard, " ".join(keep).strip()
 
 
+class _Local(Exception):
+    """Raised out of a running reply when what was heard needs no model after all."""
+
+    def __init__(self, heard: str, calls: list[tuple[str, dict]]):
+        super().__init__(heard)
+        self.heard, self.calls = heard, calls
+
+
+class _Line:
+    """One HTTPS connection kept open between commands: a new one costs a few round trips, and on
+    stage they are waited for. Falls back to urllib behind a proxy."""
+    IDLE_S = 45.0                       # servers close idle connections after about a minute
+
+    def __init__(self):
+        self._conn: http.client.HTTPConnection | None = None
+        self._host = ""
+        self._used = 0.0
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _proxied(u: urllib.parse.SplitResult) -> bool:
+        return u.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(u.hostname or "")
+
+    def _connect(self, u: urllib.parse.SplitResult) -> http.client.HTTPConnection:
+        kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+        conn = kind(u.hostname, u.port, timeout=config.HELIUM_TIMEOUT_S)
+        conn.connect()
+        return conn
+
+    def _drop(self) -> None:
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            conn.close()
+
+    def warm(self, url: str) -> None:
+        """Open the connection ahead of time (while the user is still talking)."""
+        u = urllib.parse.urlsplit(url)
+        with self._lock:
+            if self._proxied(u) or (self._conn is not None and self._host == u.netloc and time.monotonic() - self._used < self.IDLE_S):
+                return
+            self._drop()
+            try:
+                self._conn, self._host, self._used = self._connect(u), u.netloc, time.monotonic()
+            except OSError:
+                self._conn = None
+
+    def post(self, url: str, body: bytes, headers: dict, read: Callable[[int, Any], Any]) -> Any:
+        """POST, then `read(status, response)`. The connection survives only a reply read to its end."""
+        u = urllib.parse.urlsplit(url)
+        if self._proxied(u):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers=headers),
+                                            timeout=config.HELIUM_TIMEOUT_S) as r:
+                    return read(r.status, r)
+            except urllib.error.HTTPError as e:
+                return read(e.code, e)
+        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        with self._lock:
+            old = self._conn is not None and self._host == u.netloc and time.monotonic() - self._used < self.IDLE_S
+            if not old:
+                self._drop()
+            while True:
+                try:
+                    if self._conn is None:
+                        self._conn, self._host = self._connect(u), u.netloc
+                    self._conn.request("POST", path, body=body, headers=headers)
+                    r = self._conn.getresponse()
+                    break
+                except (http.client.RemoteDisconnected, http.client.CannotSendRequest, ConnectionError):
+                    self._drop()
+                    if not old:
+                        raise
+                    old = False                          # it was closed at the other end: once more, on a new one
+                except Exception:
+                    self._drop()
+                    raise
+            try:
+                out = read(r.status, r)
+                if not r.isclosed() or r.will_close:     # not read to its end: the rest would be in the way
+                    self._drop()
+                self._used = time.monotonic()
+                return out
+            except BaseException:
+                self._drop()
+                raise
+
+
 class GeminiDirect:
     """Google's Interactions API: the conversation lives server-side and is chained with
     previous_interaction_id. Function results must be sent back to keep the chain valid."""
@@ -220,7 +313,7 @@ class GeminiDirect:
     def client(self):
         key = config.api_key()
         if not key:
-            raise AgentError("No GEMINI_API_KEY. Put it in backend/.env and restart to talk to Helium.")
+            raise AgentError(NO_KEY)
         if self._client is None or key != self._client_key:
             from google import genai
             self._client = genai.Client(api_key=key)
@@ -277,7 +370,10 @@ class GeminiDirect:
                 texts.append(t.strip())
         return calls, "\n".join(texts)
 
-    def user(self, text: str, wav: bytes | None, thinking: str) -> tuple[list, str]:
+    def warm(self) -> None:
+        pass
+
+    def user(self, text: str, wav: bytes | None, thinking: str, on_text=None) -> tuple[list, str]:
         content: list[dict] = [{"type": "text", "text": text}]
         if wav is not None:
             content.append({"type": "audio", "data": base64.b64encode(wav).decode("ascii"), "mime_type": "audio/wav"})
@@ -309,6 +405,7 @@ class OpenRouter:
         self._tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                          "parameters": t["parameters"]}} for t in tools.STUDIO_TOOLS]
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0, "calls": 0}
+        self._line = _Line()
 
     @property
     def fresh(self) -> bool:
@@ -322,21 +419,27 @@ class OpenRouter:
         if len(starts) > self.KEEP_TURNS:
             self.messages = self.messages[starts[-self.KEEP_TURNS]:]
 
-    def _post(self, body: dict) -> dict:
-        """One HTTP call (stdlib only). Separate so tests can replace it."""
-        import urllib.error
-        import urllib.request
+    def warm(self) -> None:
+        self._line.warm(config.OPENROUTER_URL)
+
+    def _post(self, body: dict, on_text: Callable[[str], None] | None = None) -> dict:
+        """One HTTP call (stdlib only). Separate so tests can replace it. With `on_text` the reply is
+        streamed: it gets the text so far each time some arrives, and may raise to call it off."""
         key = config.openrouter_key()
         if not key:
-            raise AgentError("No OPENROUTER_API_KEY. Put it in backend/.env and restart.")
-        req = urllib.request.Request(config.OPENROUTER_URL, data=json.dumps(body).encode("utf-8"), method="POST",
-                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-        status = 200
-        try:
-            with urllib.request.urlopen(req, timeout=config.HELIUM_TIMEOUT_S) as r:
-                raw = r.read()
-        except urllib.error.HTTPError as e:
-            status, raw = e.code, e.read()
+            raise AgentError(NO_KEY)
+        if on_text is not None:
+            body = {**body, "stream": True}
+
+        def read(status: int, r) -> tuple[int, bytes | dict]:
+            if status < 400 and "text/event-stream" in (r.headers.get("Content-Type") or ""):
+                return status, _read_stream(r, on_text or (lambda t: None))
+            return status, r.read()
+
+        status, raw = self._line.post(config.OPENROUTER_URL, json.dumps(body).encode("utf-8"),
+                                      {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, read)
+        if isinstance(raw, dict):
+            return raw
         try:
             data = json.loads(raw.decode("utf-8", "replace"))
         except ValueError:
@@ -349,12 +452,12 @@ class OpenRouter:
             raise RuntimeError(f"{status} {detail}" + (f" ({str(extra)[:160]})" if extra else ""))
         return data
 
-    def _send(self, thinking: str) -> tuple[list, str]:
+    def _send(self, thinking: str, on_text=None) -> tuple[list, str]:
         body = {"model": config.OPENROUTER_MODEL,
                 "messages": [{"role": "system", "content": self.agent.system}] + self.messages,
                 "tools": self._tools, "reasoning": {"effort": thinking}, "usage": {"include": True},
                 "max_tokens": config.HELIUM_MAX_TOKENS}
-        data = self._post(body)
+        data = self._post(body, on_text) if on_text is not None else self._post(body)
         choice = (data.get("choices") or [{}])[0]
         if isinstance(choice.get("error"), dict):
             raise RuntimeError(str(choice["error"].get("message") or choice["error"]))
@@ -383,7 +486,7 @@ class OpenRouter:
             content = "\n".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
         return calls, (content or "").strip()
 
-    def user(self, text: str, wav: bytes | None, thinking: str) -> tuple[list, str]:
+    def user(self, text: str, wav: bytes | None, thinking: str, on_text=None) -> tuple[list, str]:
         parts: list[dict] = [{"type": "text", "text": text}]
         if wav is not None:
             parts.append({"type": "input_audio",
@@ -391,7 +494,7 @@ class OpenRouter:
         n = len(self.messages)
         self.messages.append({"role": "user", "content": parts})
         try:
-            return self._send(thinking)
+            return self._send(thinking, on_text)
         except Exception:
             del self.messages[n:]                 # a failed request must not poison the history
             raise
@@ -418,11 +521,69 @@ class OpenRouter:
                     p["text"] = "(older studio state omitted)" + (p["text"][cut:] if cut > 0 else "")
 
 
+def _read_stream(r, on_text: Callable[[str], None]) -> dict:
+    """Put a streamed chat completion back together as the reply it would have been in one piece."""
+    text: list[str] = []
+    tool_calls: dict[int, dict] = {}
+    reasoning: list[dict] = []
+    usage: dict = {}
+    deadline = time.monotonic() + 3 * config.HELIUM_TIMEOUT_S
+    for line in r:
+        if time.monotonic() > deadline:
+            raise RuntimeError("timed out: the reply did not end")
+        line = line.strip()
+        if not line.startswith(b"data:"):                # blank lines and ": still working" comments
+            continue
+        payload = line[5:].strip()
+        if payload == b"[DONE]":
+            r.read()                                     # so that the connection can be used again
+            break
+        try:
+            d = json.loads(payload)
+        except ValueError:
+            continue
+        if isinstance(d.get("error"), dict):
+            raise RuntimeError(f"{d['error'].get('code', '')} {d['error'].get('message') or 'the reply broke off'}".strip())
+        usage = d.get("usage") or usage
+        for ch in (d.get("choices") or [])[:1]:
+            if isinstance(ch.get("error"), dict):
+                raise RuntimeError(str(ch["error"].get("message") or ch["error"]))
+            delta = ch.get("delta") or {}
+            for tc in delta.get("tool_calls") or []:
+                cur = tool_calls.setdefault(int(tc.get("index") or 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                cur["id"] = tc.get("id") or cur["id"]
+                fn = tc.get("function") or {}
+                cur["function"]["name"] = fn.get("name") or cur["function"]["name"]
+                cur["function"]["arguments"] += fn.get("arguments") or ""
+                for k, v in tc.items():
+                    if k not in ("id", "index", "type", "function"):
+                        cur[k] = v
+            for det in delta.get("reasoning_details") or []:
+                last = reasoning[-1] if reasoning else None
+                field = next((k for k in ("text", "summary") if isinstance(det.get(k), str)), None)
+                if (field and last and isinstance(last.get(field), str) and last.get("type") == det.get("type")
+                        and last.get("index") == det.get("index")):
+                    last[field] += det[field]            # one thought in several pieces
+                    last.update({k: v for k, v in det.items() if k != field and v is not None})
+                else:
+                    reasoning.append(dict(det))
+            if delta.get("content"):
+                text.append(str(delta["content"]))
+                on_text("".join(text))
+    msg: dict[str, Any] = {"role": "assistant", "content": "".join(text)}
+    if tool_calls:
+        msg["tool_calls"] = [tool_calls[i] for i in sorted(tool_calls)]
+    if reasoning:
+        msg["reasoning_details"] = reasoning
+    return {"choices": [{"message": msg}], "usage": usage}
+
+
 class HeliumAgent:
     def __init__(self, studio):
         self.studio = studio
         self._lock = threading.Lock()
         self.history: list[str] = []            # short recap lines, to seed a fresh conversation
+        self._local: list[str] = []             # what was done without the model since it last spoke
         self._system: str | None = None
         self.gemini = GeminiDirect(self)
         self.openrouter = OpenRouter(self)
@@ -444,13 +605,32 @@ class HeliumAgent:
             return self.openrouter
         if name == "gemini":
             return self.gemini
-        raise AgentError("No key. Put GEMINI_API_KEY or OPENROUTER_API_KEY in backend/.env and restart.")
+        raise AgentError(NO_KEY)
+
+    def warm(self) -> None:
+        """The user started talking: have the connection ready when they stop."""
+        try:
+            if self.available:
+                _ = self.system                       # built once; the first time takes a moment
+                self.provider().warm()
+        except Exception as e:  # pragma: no cover
+            log.debug("warm-up failed: %s", e)
+
+    def done_locally(self, transcript: str, results: list[dict]) -> str:
+        """Note a command that needed no model, so the next request can mention it."""
+        did = "; ".join(r["result"] for r in results if r["ok"])[:160]
+        self._local.append(f"- producer: {transcript[:100]} -> {did or 'refused'}")
+        del self._local[:-8]
+        self.history.append(self._local[-1])
+        del self.history[:-12]
+        return quick_reply(results)
 
     def reset(self) -> None:
         with self._lock:
             self.gemini.reset()
             self.openrouter.reset()
             self.history.clear()
+            self._local.clear()
 
     # ------------------------------------------------------------------ one turn
     def run(self, text: str | None = None, wav: bytes | None = None,
@@ -475,6 +655,23 @@ class HeliumAgent:
             parts = [f"STUDIO STATE: {state}"]
             if prov.fresh and self.history:
                 parts.append("EARLIER IN THIS SESSION:\n" + "\n".join(self.history[-6:]))
+            elif self._local:
+                parts.append("DONE SINCE YOUR LAST REPLY, without you:\n" + "\n".join(self._local))
+            shown = [""]
+
+            def on_text(so_far: str) -> None:
+                """A line of the reply is complete: show it, and stop if it needs no more thinking."""
+                lines, _, _ = so_far.rpartition("\n")
+                if not lines or lines == shown[0]:
+                    return
+                shown[0] = lines
+                heard, said = _parse_heard(lines)
+                if wav is not None and heard:
+                    calls = quick_command(heard, studio.store.song)
+                    if calls:
+                        raise _Local(heard, calls)
+                emit(status="thinking", transcript=heard or transcript, reply=said)
+
             if wav is not None:
                 parts.append("The producer's request is the attached audio (recorded while the loop played quietly "
                              "in the background). Start your reply with `HEARD: <verbatim transcript>`.")
@@ -486,7 +683,7 @@ class HeliumAgent:
 
             pending: list[tuple[str, str, str, bool]] = []
             for rnd in range(MAX_ROUNDS):
-                calls, out = prov.user("\n\n".join(parts), wav, thinking) if rnd == 0 else prov.results(pending, thinking)
+                calls, out = prov.user("\n\n".join(parts), wav, thinking, on_text) if rnd == 0 else prov.results(pending, thinking)
                 heard, said = _parse_heard(out)
                 if heard and wav is not None:
                     transcript = heard
@@ -508,6 +705,11 @@ class HeliumAgent:
                     break
                 thinking = config.HELIUM_THINKING_FAST    # the wrap-up needs no deliberation
             prov.end(transcript)
+            self._local.clear()
+        except _Local as e:
+            done = tools.execute(studio, e.calls, label=e.heard[:80], coalesce=turn_id, source="voice")
+            log.info("turn %.1fs, heard=%r, no model needed  tools=%s", time.monotonic() - t0, e.heard, [r["name"] for r in done])
+            return {"transcript": e.heard, "reply": self.done_locally(e.heard, done), "tool_calls": done, "error": None}
         except AgentError as e:
             return {"transcript": transcript, "reply": reply, "tool_calls": results, "error": str(e)}
         except Exception as e:
@@ -536,15 +738,17 @@ def _friendly_error(e: Exception) -> str:
     if low.startswith("402") or "insufficient credits" in low or "requires more credits" in low:
         return "OpenRouter is out of credit for this key. Top it up or raise the key's limit."
     if "api key" in low or "api_key" in low or "unauthenticated" in low or "permission" in low or "401" in low or "403" in low:
-        return f"{via} rejected the API key. Check it in backend/.env."
+        return f"{via} rejected the API key. Check it in the settings."
     if "not found" in low or "404" in low:
         return f"Model '{config.model_name()}' is not available for this key."
     if "quota" in low or "429" in low or "rate" in low:
         return f"{via} rate limit reached. Give it a few seconds."
     if "timeout" in low or "timed out" in low or "deadline" in low:
         return "Helium took too long to answer. Try again."
-    if "connect" in low or "network" in low or "resolve" in low:
-        return "Can't reach Gemini. Check the internet connection."
+    if re.match(r"5\d\d\b", low):
+        return f"{via} had a hiccup. Say it again."
+    if "connect" in low or "network" in low or "resolve" in low or "name or service" in low:
+        return f"Can't reach {via}. Check the internet connection."
     return "Helium error: " + s[:180]
 
 
@@ -620,7 +824,7 @@ def local_brain(text: str, song) -> list[tuple[str, dict]]:
         session["key"], session["mode"] = m.group(1).upper(), m.group(2)
     if re.search(r" (stop|pause|silence) ", t):
         session["playing"] = False
-    elif re.search(r" (play|start|go|resume) ", t):
+    elif re.search(r" (play|start|resume) ", t):
         session["playing"] = True
     words = set(t.split())
     best: list[tuple[int, str]] = []

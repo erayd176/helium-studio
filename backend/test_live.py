@@ -524,7 +524,284 @@ def sessions() -> None:
     check(got["pad"] == got["bass"] == str(here) and got["drums"] == "/gone/other.wav", "takes are found again after the data folder moved")
 
 
-GROUPS = {f.__name__: f for f in (edits, scenes, keys, fades, loops, performance, sessions)}
+def commands() -> None:
+    """Commands that need no model, and replies that arrive piece by piece (from a pretend OpenRouter)."""
+    from backend.ai.quick import quick_command
+    r = Rig()
+    r.band()
+    for tid, style in (("guitar", "guitar_strum"), ("guitar_2", "guitar_arpeggio")):
+        r.tool("generate_groove_track", track_id=tid, style_pattern=style)
+    r.tool("scene", action="save", slot=1, name="Verse")
+    r.tool("scene", action="save", slot=2, name="the drop")
+    q = lambda text: quick_command(text, r.song)                                             # noqa: E731
+    mix = lambda action, *ids, **kw: [("mix_and_arrange", {"action": action, "track_ids": list(ids), **kw})]   # noqa: E731
+    known = {
+        "Can you please make it eight bars?": [("set_loop_length", {"bars": 8})], "Twelve bars, please.": [("set_loop_length", {"bars": 12})],
+        "make it a 12-bar loop": [("set_loop_length", {"bars": 12})], "Make it eight bars, huh?": [("set_loop_length", {"bars": 8})],
+        "Mute the bass.": mix("mute", "bass"), "mute the bass and the pad for two bars": mix("mute", "bass", "pad", for_bars=2),
+        "Bring the drums back in": mix("unmute", "drums"), "bring everything back": [("mix_and_arrange", {"action": "bring_all_in"})],
+        "go to the verse": [("scene", {"action": "launch", "slot": 1})], "Go to the drop!": [("scene", {"action": "launch", "slot": 2})],
+        "scene two": [("scene", {"action": "launch", "slot": 2})], "set the tempo to one twenty four": [("set_session", {"bpm": 124})],
+        "change the key to F sharp": [("set_session", {"key": "F#"})], "undo that": [("undo_last_change", {})],
+        "fade out the pad over 8 bars": [("fade", {"action": "fade_out", "bars": 8, "track_ids": ["pad"]})],
+        "build up over four bars": [("fade", {"action": "build_up", "bars": 4})],
+        "chords Am7 D/F# G C": [("set_session", {"progression": [{"chord": c, "bars": 1} for c in ("Am7", "D/F#", "G", "C")]})],
+        "mute the drums and then go to scene 1": mix("mute", "drums") + [("scene", {"action": "launch", "slot": 1})],
+    }
+    wrong = {t: q(t) for t, want in known.items() if q(t) != want}
+    check(not wrong, f"{len(known)} plain commands are understood without a model", str(wrong or ""))
+    unsure = ("Mute the flute.", "mute the snare", "Where's the kick, man?", "Bring in a bassline.", "Now fade in a solo.", "make it darker",
+              "make the bass louder and funkier", "don't mute the bass", "change the key to A major", "Remove what's running.", "drop",
+              "So is it 12 bars and I can sing later with 12 bars?", "make the first four bars quieter", "stop the bass", "play some nice chords",
+              "Make it a slower, more nervous system reset handpan beat.", "go to the bridge", "mute the guitars", "louder", "remove everything",
+              "chords that are more jazzy", "make it more like a scene 2 vibe", "record 4 bars")
+    taken = {t: q(t) for t in unsure if q(t)}
+    check(not taken, f"{len(unsure)} phrases that need an ear are left to Helium", str(taken or ""))
+
+    print("  -- replies that arrive in pieces")
+    import http.server
+    import threading
+
+    from backend import config
+    from backend.ai import agent as agent_mod
+    seen: list[dict] = []
+    ports: list[int] = []
+    script: list = []
+    cut = threading.Event()
+
+    class Router(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body)
+            ports.append(self.client_address[1])
+            what = script.pop(0)
+            if isinstance(what, tuple):
+                raw = json.dumps(what[1]).encode()
+                self.send_response(what[0])
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+
+            def send(text: str):
+                raw = text.encode()
+                self.wfile.write(f"{len(raw):x}\r\n".encode() + raw + b"\r\n")
+                self.wfile.flush()
+            try:
+                send(": OPENROUTER PROCESSING\n\n")
+                for item in what:
+                    if isinstance(item, (int, float)):
+                        time.sleep(item)
+                        continue
+                    send("data: " + (item if isinstance(item, str) else json.dumps(item)) + "\n\n")
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except OSError:
+                cut.set()
+                self.close_connection = True
+
+    def d(**delta) -> dict:
+        return {"choices": [{"index": 0, "delta": delta}]}
+
+    def tool(i, args, name=None, tid=None) -> dict:
+        return d(tool_calls=[{"index": i, **({"id": tid, "type": "function"} if tid else {}),
+                              "function": {**({"name": name} if name else {}), "arguments": args}}])
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Router)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config.OPENROUTER_URL = f"http://127.0.0.1:{server.server_port}/api/v1/chat/completions"
+    os.environ.update(HELIUM_PROVIDER="openrouter", OPENROUTER_API_KEY="sk-or-test")
+    wav = b"RIFF" + b"\0" * 60
+    try:
+        ag = r.st.agent
+        ag.warm()
+        end = [{"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 5, "cost": 0.001}}, "[DONE]"]
+        script.append([d(role="assistant", reasoning_details=[{"type": "reasoning.text", "text": "The pro", "index": 0}]),
+                       d(reasoning_details=[{"type": "reasoning.text", "text": "ducer wants", "index": 0, "signature": "S1"}]),
+                       d(reasoning_details=[{"type": "reasoning.encrypted", "data": "XYZ", "index": 1}]),
+                       d(content="HEARD: make the "), d(content="bass funkier\nSlap's"), d(content=" in."),
+                       tool(0, '{"track_id": "ba', "transform_notes", "call_1"), tool(0, 'ss", "operation": "octave", "amount": 1}'),
+                       tool(1, '{"track_id":"pad","reverb_mix":0.5}', "set_track_fx", "call_2")] + end)
+        updates: list[dict] = []
+        low = [n.pitch for n in r.song.tracks["bass"].notes]
+        res = ag.run(wav=wav, on_update=lambda **k: updates.append(k))
+        check(res["transcript"] == "make the bass funkier" and res["reply"] == "Slap's in." and [t["ok"] for t in res["tool_calls"]] == [True, True]
+              and [n.pitch for n in r.song.tracks["bass"].notes] == [p + 12 for p in low], "a reply in pieces is put together and carried out", str(res["error"] or ""))
+        check(updates and updates[0].get("transcript") == "make the bass funkier" and not updates[0].get("tool_calls"), "what was heard shows before the rest is there")
+        n_undo = r.st.store.history()["index"]
+        script.append([d(content="HEARD: mute the bass\n"), 1.0, d(content="Bass is out.")] + [x for _ in range(30) for x in (d(content="."), 0.05)] + end)
+        t0 = time.time()
+        res = ag.run(wav=wav)
+        took = time.time() - t0
+        check(took < 0.8 and r.song.tracks["bass"].muted and res["reply"] == "Muted bass." and res["transcript"] == "mute the bass",
+              "a plain command is done as soon as it was heard, not when the reply is through", f"{took * 1000:.0f} ms of a 2.5 s reply")
+        check(cut.wait(5), "and the rest of the reply is called off")
+        check(r.st.store.history()["index"] == n_undo + 1, "it is one step in the history")
+        script.append([d(content="On it."), tool(0, "{}", "undo_last_change", "call_3")] + end)
+        ag.run(text="hmm, that was not it, take the bass thing back")
+        msgs = seen[-1]["messages"]
+        check(any("reasoning_details" in m and m["reasoning_details"] == [{"type": "reasoning.text", "text": "The producer wants", "index": 0, "signature": "S1"},
+                                                                          {"type": "reasoning.encrypted", "data": "XYZ", "index": 1}] for m in msgs),
+              "thoughts go back to the model unbroken")
+        roles = [m["role"] for m in msgs]
+        check(roles == ["system", "user", "assistant", "tool", "tool", "user"] and "mute the bass" in json.dumps(msgs[-1]), "the conversation has no hole, and Helium is told what happened without it", str(roles))
+        script.append([d(content="Nice."), *end])
+        ag.run(text="how does it sound to you")
+        check(ports[-1] == ports[-2] and ports[1] == ports[0], "the connection is kept between commands", str(ports))
+        script.append((402, {"error": {"message": "Insufficient credits", "code": 402}}))
+        check("out of credit" in (ag.run(text="something new")["error"] or ""), "an account without credit is explained")
+        script.append([d(content="On "), {"error": {"code": 502, "message": "Provider disconnected"}, "choices": [{"delta": {}, "finish_reason": "error"}]}])
+        res = ag.run(text="something else")
+        check(res["error"] and not res["tool_calls"], "a reply that breaks off is an error, not half a command", res["error"])
+        r.st.prompt("twelve bars please")
+        time.sleep(0.3)
+        check({t.length_bars for t in r.song.tracks.values()} == {12} and len(seen) == 6, "typed plain commands never leave the computer")
+        server.shutdown()
+        server.server_close()
+        res = ag.run(text="anyone there")
+        check("reach" in (res["error"] or ""), "without a connection it says so", res["error"] or "")
+    finally:
+        os.environ["HELIUM_PROVIDER"] = "none"
+
+    print("  -- the key typed into the settings")
+    os.environ.pop("HELIUM_PROVIDER")
+    for k in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        os.environ[k] = ""
+    import backend.studio as studio_mod
+    asked: list[tuple] = []
+    studio_mod.check_key = lambda service, key: (asked.append((service, key)), (not key.endswith("bad"), "checked"))[1]
+    check(not r.st.config()["has_api_key"], "no key to begin with")
+    r.msgs.clear()
+    r.st.set_api_key("hello")
+    r.st.set_api_key("sk-or-v1-bad")
+    check(not config.saved_key() and [m["ok"] for m in r.msgs if m["type"] == "key_result"] == [False, False], "nonsense and refused keys are not kept")
+    r.st.set_api_key("  sk-or-v1-good\n")
+    check(config.openrouter_key() == "sk-or-v1-good" and r.st.config()["has_api_key"] and r.st.config()["key_source"] == "app" and config.provider() == "openrouter",
+          "a good one works at once, without a restart")
+    config._saved_key = None
+    check(config.openrouter_key() == "sk-or-v1-good" and (os.name == "nt" or (config.KEY_PATH.stat().st_mode & 0o777) == 0o600), "it is there after a restart, readable by its owner only")
+    check("sk-or-v1" not in json.dumps(r.msgs) + json.dumps(r.st.hello()), "and never sent to the browser")
+    os.environ["GEMINI_API_KEY"] = "AIzaEnv"
+    check(config.provider() == "openrouter", "it wins over the one in backend/.env")
+    r.st.set_api_key("")
+    check(config.provider() == "gemini" and not config.KEY_PATH.exists() and r.st.config()["key_source"] == "env", "forgetting it brings that one back")
+    os.environ.update(GEMINI_API_KEY="", HELIUM_PROVIDER="none")
+    assert agent_mod.NO_KEY
+
+
+def midi() -> None:
+    import mido
+
+    from backend.config import settings
+    r = Rig()
+    r.band()
+    r.tool("generate_groove_track", track_id="lead", style_pattern="bell_ostinato")
+    r.tool("scene", action="save", slot=1)
+    r.tool("mix_and_arrange", action="mute", track_ids=["drums"])
+    r.tool("scene", action="save", slot=2)
+    r.to_beat(5)
+    m, st = r.st.midi, r.st
+    send = lambda kind, **k: m.message(mido.Message(kind, **k))                             # noqa: E731
+
+    def settle(n: int = 40) -> None:
+        for _ in range(n):
+            r.blocks(1)
+            time.sleep(0.002)
+
+    st.midi_command("learn", "fader:2")
+    check(st.midi_msg()["learning"] == "fader:2", "a control waits to be taught")
+    send("control_change", channel=0, control=21, value=5)
+    st.midi_command("learn", "scene:1")
+    send("note_on", channel=9, note=36, velocity=100)
+    st.midi_command("learn", "nonsense:1")
+    check(st.midi_msg()["learning"] is None and st.midi_msg()["map"] == {"cc:0:21": "fader:2", "note:9:36": "scene:1"}, "a knob and a pad are taught", str(st.midi_msg()["map"]))
+    gain = r.song.tracks["bass"].gain
+    send("control_change", channel=0, control=21, value=10)
+    m.ride()
+    check(r.song.tracks["bass"].gain == gain, "a fader that stands elsewhere does not make the level jump")
+    for v in range(12, 128, 4):
+        send("control_change", channel=0, control=21, value=v)
+        m.ride()
+    check(abs(r.song.tracks["bass"].gain - 124 / 127 * 1.2) < 0.02, "once it meets the level it takes it along", f"{gain:.2f} -> {r.song.tracks['bass'].gain:.2f}")
+    st.set_mix("bass", gain=0.3)
+    send("control_change", channel=0, control=21, value=122)
+    m.ride()
+    check(r.song.tracks["bass"].gain == 0.3, "moved on screen since: it has to meet the level again")
+    send("note_on", channel=9, note=36, velocity=100)
+    settle()
+    check(r.song.scene == "1", "the pad launches its scene")
+    check(not r.st.played.notes, "a taught pad plays no note")
+    st.midi_command("forget", "scene:1")
+    settings.flush()
+    check(json.loads((Path(os.environ["HELIUM_DATA_DIR"]) / "settings.json").read_text())["midi_map"] == {"cc:0:21": "fader:2"}, "the map is kept for next time")
+
+    print("  -- a keyboard")
+    r.tool("compose_midi_notes", track_id="keys", pattern="0:C2:0.1:1", preset="grand_piano", length_bars=2)
+    r.to_beat(24.01)
+    r.eng.stems = {}
+    r.blocks(20)
+    send("note_on", channel=0, note=60, velocity=110)
+    r.blocks(2)
+    k = len(r.eng.stems["keys"])
+    r.blocks(20)
+    x = r.np.concatenate(r.eng.stems["keys"], axis=1)[0]
+    r.eng.stems = None
+    onset = int(r.np.argmax(r.np.abs(x[18 * r.n:]) > 0.003)) - 2 * r.n
+    check(st.armed == "keys" and 0 <= onset < 2 * r.n, "it plays the newest part, heard within a block", f"{onset / r.sr * 1000:.1f} ms after the key, {k} blocks in")
+    send("control_change", channel=0, control=64, value=127)
+    send("note_off", channel=0, note=60)
+    check(m._ringing == {60}, "the pedal holds a released key")
+    send("control_change", channel=0, control=64, value=0)
+    check(not m._ringing, "until it is let go")
+    st.midi_command("arm", "bass")
+    check(st.armed == "bass", "another track can be armed")
+    st.midi_command("arm", "keys")
+    st.played.clear()
+    tune = {32.0: 60, 33.0: 64, 34.52: 67, 36.0: 72, 39.98: 60}                              # the last one a hair before the loop comes round
+    for beat, pitch in tune.items():
+        r.to_beat(beat)
+        send("note_on", channel=0, note=pitch, velocity=90)
+        r.to_beat(beat + 0.4)
+        send("note_off", channel=0, note=pitch)
+    res = r.tool("keep_played", mode="replace")
+    got = [(n.beat, n.pitch) for n in r.song.tracks["keys"].notes]
+    check(res["ok"] and got == [(0.0, 60), (1.0, 64), (2.5, 67), (4.0, 72)], "what was played is kept as notes, on the grid", str(got))
+    r.tool("transform_notes", track_id="keys", operation="clear_range", from_beat=0, to_beat=2)
+    r.tool("keep_played")
+    check(len(r.song.tracks["keys"].notes) == 4, "or added to the line that is there")
+    st.midi_command("arm", "pad")
+    check(not r.tool("keep_played", track_id="pad")["ok"], "nothing played on a track, nothing to keep")
+
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
+        try:
+            port = mido.open_output("Helium test box", virtual=True)
+        except Exception as e:
+            print(f"  --   no virtual MIDI port on this machine ({e})")
+            return
+        time.sleep(0.2)
+        m.scan()
+        found = [n for n in m.inputs if "Helium test box" in n or "RtMidi" in n]
+        if not found:
+            m_names = mido.get_input_names()
+            print(f"  --   ports: {m_names}")
+        check(bool(found), "a box that is plugged in is found while running", str(m.inputs))
+        port.close()
+        time.sleep(0.2)
+        m.scan()
+        check(not m.inputs or not found or found[0] not in m.inputs, "and dropped when it is pulled out")
+
+
+GROUPS = {f.__name__: f for f in (edits, scenes, keys, fades, loops, performance, sessions, commands, midi)}
 
 
 def main() -> int:

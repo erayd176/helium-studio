@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import mimetypes
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -172,6 +173,11 @@ def _handle(msg: dict) -> None:
         studio.set_setting(str(msg.get("key")), msg.get("value"))
     elif kind == "session":
         studio.session(str(msg.get("action")), msg.get("name"))
+    elif kind == "midi":
+        target = msg.get("target")
+        studio.midi_command(str(msg.get("action")), target if isinstance(target, str) else None)
+    elif kind == "api_key":
+        studio.set_api_key(str(msg.get("key") or ""))
     elif kind == "calibrate":
         studio.calibrate()
     elif kind == "hotkey":
@@ -220,7 +226,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
             except ValueError:
                 continue
             if isinstance(msg, dict):
-                asyncio.get_running_loop().run_in_executor(None, _safe_handle, msg)
+                asyncio.get_running_loop().run_in_executor(_lane(msg), _safe_handle, msg)
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
@@ -228,6 +234,21 @@ async def ws_endpoint(ws: WebSocket) -> None:
         clients.pop(ws, None)
         if not clients:
             studio.ptt_cancel()
+
+
+# Commands of one kind have to run in the order they were sent: two moves of a fader, or "talk" and
+# "send" of a quick tap. Talking has a lane of its own, so it never waits for a slow edit.
+_lanes = {name: ThreadPoolExecutor(1, thread_name_prefix=f"helium-{name}") for name in ("talk", "edit")}
+_EDITS = {"mix", "tool", "track", "transport", "undo", "redo", "history_jump", "starter", "session"}
+
+
+def _lane(msg: dict) -> ThreadPoolExecutor | None:
+    kind = msg.get("type")
+    if kind == "ptt" or (kind == "hotkey" and msg.get("action") in ("talk", "cancel")):
+        return _lanes["talk"]
+    if kind in _EDITS or kind == "hotkey" or (kind == "setting" and msg.get("key") in ("master_gain", "metronome", "latency_ms")):
+        return _lanes["edit"]
+    return None
 
 
 def _safe_handle(msg: dict) -> None:

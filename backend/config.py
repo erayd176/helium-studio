@@ -1,6 +1,7 @@
 """Global configuration: audio constants, paths, env keys and persisted user settings."""
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import threading
@@ -24,6 +25,7 @@ if load_dotenv is not None:
 SAMPLE_RATE = 44100
 BLOCK_SIZE = 512                # ~11.6 ms
 QUEUE_BLOCKS = 3                # pre-rendered blocks buffered ahead of the sound card
+QUEUE_BLOCKS_LOW = 1            # the same with "low delay" on
 BEATS_PER_BAR = 4
 
 # ----------------------------------------------------------------------------- paths
@@ -65,18 +67,64 @@ OPENROUTER_URL = os.getenv("OPENROUTER_URL", "https://openrouter.ai/api/v1/chat/
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemini-helium")
 
 
+# A key typed into the settings panel. It wins over backend/.env, stays on this machine in a file
+# only its owner can read, and is never sent to the browser or written to a log.
+KEY_PATH = DATA_DIR / "key.json"
+_saved_key: dict | None = None
+
+
+def saved_key() -> dict:
+    """{"provider", "key"} or {}."""
+    global _saved_key
+    if _saved_key is None:
+        try:
+            d = json.loads(KEY_PATH.read_text(encoding="utf-8"))
+            _saved_key = d if isinstance(d, dict) and d.get("provider") in ("gemini", "openrouter") and d.get("key") else {}
+        except (OSError, ValueError):
+            _saved_key = {}
+    return _saved_key
+
+
+def key_provider(key: str) -> str:
+    """Which service a key is for, from the way it starts ('' = neither)."""
+    return "openrouter" if key.startswith("sk-or-") else "gemini" if key.startswith(("AIza", "AQ.")) else ""
+
+
+def save_key(key: str) -> None:
+    """Keep a key ('' forgets it, and backend/.env counts again)."""
+    global _saved_key
+    if key:
+        _saved_key = {"provider": key_provider(key), "key": key}
+        write_atomic(KEY_PATH, json.dumps(_saved_key), private=True)
+    else:
+        _saved_key = {}
+        KEY_PATH.unlink(missing_ok=True)
+
+
+def _key_for(service: str) -> str:
+    s = saved_key()
+    return s["key"] if s.get("provider") == service else ""
+
+
 def api_key() -> str:
     """Google AI key (direct Gemini Interactions API)."""
-    return os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+    return _key_for("gemini") or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
 
 
 def openrouter_key() -> str:
-    return os.getenv("OPENROUTER_API_KEY") or ""
+    return _key_for("openrouter") or os.getenv("OPENROUTER_API_KEY") or ""
+
+
+def key_source() -> str | None:
+    """Where the key in use comes from: 'app' (typed in), 'env' (backend/.env) or None."""
+    p = provider()
+    return None if not p else "app" if saved_key().get("provider") == p else "env"
 
 
 def provider() -> str:
     """Which service runs Helium: 'gemini' (Google direct), 'openrouter', or '' (no key).
-    HELIUM_PROVIDER forces one; otherwise a Google key wins over an OpenRouter key."""
+    HELIUM_PROVIDER forces one; otherwise a key typed into the settings wins, then a Google key,
+    then an OpenRouter key."""
     want = (os.getenv("HELIUM_PROVIDER") or "auto").strip().lower()
     if want in ("none", "off"):                      # run without the model (tests, offline use)
         return ""
@@ -84,6 +132,8 @@ def provider() -> str:
         return "openrouter" if openrouter_key() else ""
     if want == "gemini":
         return "gemini" if api_key() else ""
+    if saved_key():
+        return saved_key()["provider"]
     if api_key():
         return "gemini"
     return "openrouter" if openrouter_key() else ""
@@ -148,12 +198,18 @@ class Settings:
         "input_device": os.getenv("AUDIO_INPUT_DEVICE") or None,
         "master_gain": 0.9,
         "count_in_bars": 1,
+        "launch_bars": 1,                                   # scenes come in on the next multiple of this many bars
+        "low_delay": False,                                 # fewer waiting blocks: for playing a keyboard
+        "calibrated_for": None,                             # the mic and speakers latency_ms was measured or set for
+        "midi_map": {},                                     # what the knobs and pads of a controller do
     }
 
     def __init__(self, path: Path = SETTINGS_PATH):
         self._path = path
         self._lock = threading.Lock()
         self._data = dict(self.DEFAULTS)
+        self._timer: threading.Timer | None = None
+        atexit.register(self.flush)
         if path.is_file():
             try:
                 self._data.update(json.loads(path.read_text(encoding="utf-8")))
@@ -167,6 +223,17 @@ class Settings:
     def set(self, key: str, value) -> None:
         with self._lock:
             self._data[key] = value
+            if self._timer is None:              # a fader sends many values: write once, a moment later
+                self._timer = threading.Timer(0.5, self.flush)
+                self._timer.daemon = True
+                self._timer.start()
+
+    def flush(self) -> None:
+        with self._lock:
+            if self._timer is None:
+                return
+            self._timer.cancel()
+            self._timer = None
             try:
                 write_atomic(self._path, json.dumps(self._data, indent=2))
             except OSError:

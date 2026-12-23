@@ -31,7 +31,7 @@ from backend.audio.fx_rack import FADE_CLOSED_HZ, MasterBus, TrackFX, click_soun
 from backend.audio.instruments import NOTE_OFF, NOTE_ON, Instrument, build_instrument, structural_sig
 from backend.audio.instruments.midi_out import MidiSender
 from backend.audio.sequencer import Clip, NoteScheduler, Transport, clip_signature, compile_clip
-from backend.config import BEATS_PER_BAR, BLOCK_SIZE, QUEUE_BLOCKS, SAMPLE_RATE, settings
+from backend.config import BEATS_PER_BAR, BLOCK_SIZE, QUEUE_BLOCKS, QUEUE_BLOCKS_LOW, SAMPLE_RATE, settings
 from backend.state.models import FXConfig, SongState, Track
 
 log = logging.getLogger("helium.engine")
@@ -272,7 +272,7 @@ class AudioEngine:
         self._fades_until = -1                                # timeline sample at which fades let go after a stop
         self._swap_at: int | None = None                      # frame of the bar line inside this block
 
-        self._q: queue.Queue = queue.Queue(maxsize=QUEUE_BLOCKS)
+        self._q: queue.Queue = queue.Queue(maxsize=QUEUE_BLOCKS_LOW if settings.get("low_delay") else QUEUE_BLOCKS)
         self._thread: threading.Thread | None = None
         self._sink: threading.Thread | None = None
         self._stream = None
@@ -434,11 +434,11 @@ class AudioEngine:
         g = max(0.0, min(1.5, float(gain)))
         self.command(lambda: setattr(self.master, "gain_target", g))
 
-    def set_queue_blocks(self, blocks: int) -> None:
+    def set_low_delay(self, on: bool) -> None:
         """How many finished blocks wait for the sound card: fewer is a shorter delay between a key
         and its note, more is safer on a busy computer."""
         with self._q.mutex:
-            self._q.maxsize = max(1, int(blocks))
+            self._q.maxsize = QUEUE_BLOCKS_LOW if on else QUEUE_BLOCKS
             self._q.not_full.notify_all()
 
     def live_note(self, track_id: str, on: bool, pitch: int, vel: int = 100) -> bool:

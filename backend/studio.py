@@ -22,13 +22,15 @@ import numpy as np
 
 from backend import config
 from backend.ai import grooves, tools
-from backend.ai.agent import HeliumAgent, local_brain
+from backend.ai.agent import NO_KEY, HeliumAgent, local_brain
 from backend.ai.music_theory import ChordTimeline
+from backend.ai.quick import quick_command
 from backend.audio import exporter, hum_to_midi, instruments, sampling, vocal_fx, vocal_recorder
 from backend.audio.engine import AudioEngine, RecordJob
 from backend.audio.fx_rack import FADE_CLOSED_HZ
 from backend.audio.instruments import midi_out, sf2_engine
 from backend.audio.mic import MicHub, list_devices
+from backend.audio.midi_in import FADER_TOP, MidiIn, Played
 from backend.audio.performance import Performance
 from backend.bars import BarJobs
 from backend.config import BEATS_PER_BAR, SAMPLE_RATE, settings
@@ -126,6 +128,27 @@ STARTERS = [
 ]
 
 
+def check_key(service: str, key: str) -> tuple[bool, str]:
+    """Ask the service whether it knows a key. Costs nothing; a dead line does not refuse the key."""
+    import urllib.error
+    import urllib.request
+    name = "OpenRouter" if service == "openrouter" else "Google"
+    if service == "openrouter":
+        req = urllib.request.Request(config.OPENROUTER_URL.replace("/chat/completions", "/key"), headers={"Authorization": f"Bearer {key}"})
+    else:
+        req = urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", headers={"x-goog-api-key": key})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            r.read()
+        return True, f"{name} accepted the key. Helium is ready"
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 401, 403):
+            return False, f"{name} does not accept this key. Copy it again, all of it."
+    except OSError:
+        pass
+    return True, f"The key is saved, but {name} could not be reached to check it"
+
+
 class Studio:
     def __init__(self, autosave: bool = True, offline: bool = False):
         self.store = StateStore(autosave=autosave, describe=describe_change)
@@ -149,6 +172,9 @@ class Studio:
         self._performance: Performance | None = None
         self._live_files: list[dict] = []            # performances recorded in this run
         self._exported: list[dict] = []              # files of the last export
+        self.midi = MidiIn(self._midi_act, self._midi_note, self._midi_changed, self._midi_value)
+        self.played = Played()
+        self.armed: str | None = None                # the track a keyboard plays
         self._voice_lock = threading.Lock()
         self._rendering: set = set()                 # sung loops being rendered now
         self._devices: dict | None = None
@@ -171,6 +197,7 @@ class Studio:
         self.engine.start()
         self.engine.sync(self.store.song)
         self.bars.start()
+        self.midi.start()
         self.refresh_mic()
         self.pool.submit(self._warm_up)
 
@@ -180,6 +207,7 @@ class Studio:
         except Exception:  # pragma: no cover
             pass
         self.bars.stop()
+        self.midi.stop()
         self.mic.close_studio()
         if self._performance is not None:            # closing the studio must not cost the recording
             self._performance.finish()
@@ -294,8 +322,16 @@ class Studio:
             "midi_out": bool(midi_out.available()),
             "master_gain": float(settings.get("master_gain") or 0.9),
             "launch_bars": int(settings.get("launch_bars") or 1),
+            "low_delay": bool(settings.get("low_delay")),
+            "metronome": bool(self.engine.metronome),
+            "key_source": config.key_source(),
+            "calibrated": settings.get("calibrated_for") == self._audio_path(),
             "data_dir": str(config.DATA_DIR),
         }
+
+    def _audio_path(self) -> str:
+        """The way sound takes from the speakers to the takes: another device has another delay."""
+        return f"{self._mic_source}|{settings.get('input_device') or ''}|{self.engine.output_name or ''}"
 
     def catalog(self) -> dict:
         if self._catalog is None:
@@ -310,6 +346,7 @@ class Studio:
         return {
             "type": "hello", "version": VERSION, "config": self.config(), "catalog": self.catalog(),
             "devices": self.devices(refresh=True), "sessions": self.store.list_sessions(),
+            "midi": self.midi_msg(), "files": self._exported + self._live_files,
             "actions": self._old_actions + self._actions, "history": self.store.history(),
         }
 
@@ -412,12 +449,17 @@ class Studio:
     def _agent_turn(self, aid: str, source: str, text: str | None, wav: bytes | None) -> None:
         t0 = time.monotonic()
         try:
+            calls = quick_command(text, self.store.song) if text else None
+            if calls:                                        # one meaning only: no need to ask Helium
+                res = tools.execute(self, calls, label=text[:80], source=source)
+                self.emit_action(aid, "done", source, transcript=text, tool_calls=res,
+                                 reply=self.agent.done_locally(text, res), latency_ms=(time.monotonic() - t0) * 1000)
+                return
             if not self.agent.available:
                 calls = local_brain(text, self.store.song) if text else []
                 if not calls:
                     self.emit_action(aid, "error", source, transcript=text or "",
-                                     error="Helium needs a key: put GEMINI_API_KEY or OPENROUTER_API_KEY in backend/.env and restart. "
-                                           "Until then, starters and simple typed commands (\"house 909 drums\", "
+                                     error=NO_KEY + " Until then, starters and simple typed commands (\"house 909 drums\", "
                                            "\"mute bass\", \"120 bpm\") still work.")
                     return
                 res = tools.execute(self, calls, label=text or "", source=source)
@@ -573,7 +615,7 @@ class Studio:
             if self._recording_active():
                 problem = "Talk is paused while a take is recording."
             elif not self.agent.available:
-                problem = "Voice needs a key: put GEMINI_API_KEY or OPENROUTER_API_KEY in backend/.env and restart."
+                problem = NO_KEY
             else:
                 problem = self.mic_problem()
             if problem:
@@ -583,6 +625,7 @@ class Studio:
             aid = uuid.uuid4().hex[:10]
             self._ptt = {"id": aid, "mark": self.mic.mark(), "t0": time.monotonic(), "hands_free": hands_free}
         self.engine.set_duck(True)
+        self.pool.submit(self.agent.warm)
         self.emit_action(aid, "listening", "voice")
         self.broadcast({"type": "ptt_state", "on": True, "hands_free": hands_free})
         if hands_free:
@@ -1028,6 +1071,7 @@ class Studio:
             return
         ms = round(best * hop / sr * 1000.0)
         settings.set("latency_ms", float(ms))
+        settings.set("calibrated_for", self._audio_path())
         self.broadcast({"type": "config", "config": self.config()})
         self.countdown("calibrate", "done", job.bars, "", progress=1.0, message=f"Latency set to {ms} ms")
 
@@ -1088,6 +1132,94 @@ class Studio:
 
     def waiting_scene(self) -> int | None:
         return self._queued[0] if self._queued is not None else None
+
+    # ---- MIDI controllers and keyboards
+    def midi_msg(self) -> dict:
+        return {"type": "midi", **self.midi.state(), "armed": self.armed}
+
+    def _midi_changed(self) -> None:
+        self.broadcast(self.midi_msg())
+
+    def midi_command(self, action: str, target: str | None = None) -> None:
+        if action == "learn":
+            self.midi.learn(target)
+        elif action == "forget" and target:
+            self.midi.forget(target)
+        elif action == "arm":
+            self.midi.release_all()
+            self.armed = target if target in self.store.song.tracks else None
+            self._midi_changed()
+
+    def _strip(self, n: int):
+        """The n-th channel strip, as the mixer shows them."""
+        tracks = list(self.store.song.tracks.values())
+        return tracks[n - 1] if 1 <= n <= len(tracks) else None
+
+    def _midi_value(self, target: str) -> float | None:
+        """Where a fader stands on screen, 0..1."""
+        if target == "master":
+            return min(1.0, float(settings.get("master_gain") or 0.0) / FADER_TOP)
+        t = self._strip(int(target.partition(":")[2]))
+        return None if t is None else min(1.0, t.gain / FADER_TOP)
+
+    def _midi_act(self, target: str, value: float, pressed: bool) -> None:
+        """A taught knob or pad. Runs on the MIDI driver's thread, so anything slow is handed on."""
+        name, _, n = target.partition(":")
+        t = self._strip(int(n)) if name in ("fader", "mute", "solo") else None
+        if name == "talk":                                   # hold the pad to talk, like the space bar
+            self.pool.submit(self.ptt_start if pressed else self.ptt_stop)
+        elif name == "master":
+            self.set_setting("master_gain", value * FADER_TOP)
+        elif name == "fader" and t is not None:
+            self.set_mix(t.id, gain=value * FADER_TOP)
+        elif not pressed:
+            return
+        elif name == "mute" and t is not None:
+            self.pool.submit(self.set_mix, t.id, muted=not t.muted)
+        elif name == "solo" and t is not None:
+            self.pool.submit(self.set_mix, t.id, solo=not t.solo)
+        elif name == "scene":
+            slot = str(int(n))
+            if slot in self.store.song.scenes:
+                self.pool.submit(self.ui_tool, "scene", {"action": "launch", "slot": int(n)}, None, True)
+        elif name == "play":
+            self.pool.submit(self.transport, "toggle")
+        elif name == "record":
+            self.pool.submit(self.record_performance, not self.performing)
+        elif name == "metronome":
+            self.set_setting("metronome", not self.engine.metronome)
+
+    def _keyboard_track(self) -> str | None:
+        """The armed track. Without one, playing arms the newest part that has a sound of its own."""
+        tracks = self.store.song.tracks
+        if self.armed in tracks and tracks[self.armed].patch.engine not in ("audio_loop", "midi_out"):
+            return self.armed
+        can = [t.id for t in tracks.values() if t.patch.engine not in ("audio_loop", "midi_out")]
+        tuned = [i for i in can if tracks[i].role not in ("drums", "percussion")]
+        self.armed = (tuned or can or [None])[-1]
+        self._midi_changed()
+        return self.armed
+
+    def _midi_note(self, on: bool, pitch: int, vel: int) -> None:
+        tid = self._keyboard_track()
+        if tid is None:
+            return
+        self.engine.live_note(tid, on, pitch, vel)
+        if self.engine.transport.playing:
+            beat = self.audible_beat()
+            if on:
+                self.played.on(tid, pitch, vel, beat)
+            else:
+                self.played.off(tid, pitch, beat)
+        elif on:
+            self.played.clear()                              # beats start over with the next play
+
+    def last_played_track(self) -> str:
+        notes = self.played.notes
+        return notes[-1][0] if notes else ""
+
+    def played_notes(self, tid: str, bars: int, grid: float) -> list[dict]:
+        return self.played.last_pass(tid, bars, self.audible_beat(), grid)
 
     # ---- the performance, as the room hears it
     @property
@@ -1269,6 +1401,14 @@ class Studio:
                 settings.set("latency_ms", max(0.0, min(500.0, float(value))))
             except (TypeError, ValueError):
                 return
+            settings.set("calibrated_for", self._audio_path())       # set by hand is as good as measured
+        elif key == "calibrated":                                    # "not now": do not ask again for these devices
+            settings.set("calibrated_for", self._audio_path())
+        elif key == "low_delay":
+            settings.set("low_delay", bool(value))
+            self.engine.set_low_delay(bool(value))
+        elif key == "metronome":
+            self.engine.metronome = bool(value)
         elif key == "master_gain":
             try:
                 g = max(0.0, min(1.5, float(value)))
@@ -1298,6 +1438,22 @@ class Studio:
         else:
             return
         self.broadcast({"type": "config", "config": self.config()})
+
+    def set_api_key(self, key: str) -> None:
+        """Keep, replace or ('') forget the model key typed into the settings panel."""
+        key = "".join(str(key or "").split())
+        ok, message = True, "The key is gone from this computer"
+        if key:
+            service = config.key_provider(key)
+            if not service:
+                ok, message = False, "That does not look like a key. OpenRouter keys start with sk-or-, Google AI Studio keys with AIza."
+            else:
+                ok, message = check_key(service, key)
+        if ok:
+            config.save_key(key)
+            self.agent.reset()
+            self.broadcast({"type": "config", "config": self.config()})
+        self.broadcast({"type": "key_result", "ok": ok, "message": message})
 
     def session(self, action: str, name: str | None = None) -> None:
         if action in ("new", "load"):
@@ -1357,6 +1513,9 @@ class Studio:
         if action == "record":
             self.record_performance(not self.performing)
             return {"ok": True, "recording": self.performing}
+        if action == "metronome":
+            self.set_setting("metronome", not self.engine.metronome)
+            return {"ok": True}
         if action == "undo":
             self.undo()
             return {"ok": True}

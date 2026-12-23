@@ -277,6 +277,11 @@ STUDIO_TOOLS: list[dict] = [
     _fn("record_performance",
         "Record everything the audience hears, live, to a WAV file (not a take: no microphone).",
         {"action": {"type": "string", "enum": ["start", "stop"], "description": "start or stop."}}, ["action"]),
+    _fn("keep_played",
+        "Keep what the producer just played on their MIDI keyboard as notes in the loop ('keep that', 'save what I played').",
+        {"track_id": _STR("Omit for the track the keyboard is playing."),
+         "mode": {"type": "string", "enum": ["add", "replace"], "description": "add to the track's line (default) or replace it."},
+         "quantize_grid": _NUM("Grid in beats: 0.25 = 16ths (default), 0 = exactly as played.")}),
     _fn("undo_last_change", "Undo the previous change (or several).",
         {"steps": _INT("How many changes to undo (default 1).")}),
     _fn("redo_change", "Redo the change that was just undone.", {}),
@@ -1386,8 +1391,9 @@ def t_scene(ctx: Ctx, a: dict) -> str:
     name = _s(a, "name")
     if slot is None and name:                            # "launch the chorus"
         want = name.strip().lower()
-        slot = next((int(k) for k, v in song.scenes.items() if v.name.strip().lower() == want), None) or \
-            next((int(k) for k, v in song.scenes.items() if want in v.name.lower()), None)
+        slot = next((int(k) for k, v in song.scenes.items() if v.name.strip().lower() == want), None)
+        if slot is None and action != "save":            # saving "chorus" must not overwrite "chorus 2"
+            slot = next((int(k) for k, v in song.scenes.items() if want in v.name.lower()), None)
     filled = ", ".join(f"{k} ({v.name})" for k, v in sorted(song.scenes.items())) or "none"
     if action == "save":
         if slot is None:
@@ -1550,6 +1556,30 @@ def t_performance(ctx: Ctx, a: dict) -> str:
     return "recording the performance from the next bar line" if want else "performance recorded: the WAV is in the export menu"
 
 
+def t_keep_played(ctx: Ctx, a: dict) -> str:
+    """Turn what was just played on a MIDI keyboard into the track's line."""
+    song, studio = ctx.song, ctx.studio
+    tid = norm_id(a.get("track_id")) or studio.last_played_track()
+    track = song.tracks.get(tid) if tid else None
+    if track is None:
+        raise ToolError("nothing was played on a keyboard yet")
+    if track.patch.engine == "audio_loop":
+        raise ToolError(f"'{tid}' is a recorded voice loop")
+    if not song.playing:
+        raise ToolError("keep it while the loop is running, so it is clear where it belongs")
+    grid = _f(a, "quantize_grid", 0.0, 1.0)
+    notes = [NoteEvent(**n) for n in studio.played_notes(tid, track.length_bars, 0.25 if grid is None else grid)]
+    if not notes:
+        raise ToolError(f"nothing was played on '{tid}' in the last {track.length_bars} bars")
+    replace = (_s(a, "mode") or "add").lower() == "replace"
+    fresh = {(n.beat, n.pitch) for n in notes}
+    track.notes = sorted(([] if replace else [n for n in track.notes if (n.beat, n.pitch) not in fresh]) + notes,
+                         key=lambda n: (n.beat, n.pitch))
+    track.gen = None                                     # a chord change must not write over it
+    ctx.dirty = True
+    return f"kept {len(notes)} notes you played on '{tid}'" + (" as its new line" if replace else "")
+
+
 def t_undo(ctx: Ctx, a: dict) -> str:
     steps = _i(a, "steps", 1, 20) or 1
     studio = ctx.studio
@@ -1600,6 +1630,7 @@ TOOL_IMPL: dict[str, Callable[[Ctx, dict], str]] = {
     "fade": t_fade,
     "set_loop_length": t_loop_length,
     "record_performance": t_performance,
+    "keep_played": t_keep_played,
     "undo_last_change": t_undo,
     "redo_change": t_redo,
     "export_session": t_export,

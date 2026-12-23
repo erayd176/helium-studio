@@ -82,6 +82,7 @@ jobs:
         working-directory: helium-studio
         run: |
           $PY -m backend.test_features
+          $PY -m backend.test_voice
           $PY -m backend.test_jam --offline
           $PY -m backend.test_live
       - if: contains(fromJSON('["end-to-end", "all"]'), matrix.part)

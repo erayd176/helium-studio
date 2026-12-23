@@ -20,7 +20,8 @@ is no piano roll and no plugin window. You describe the change, or perform it:
 - *"Drop to bass and drums and save that as the breakdown."*
 - Press `H` and hum a bassline. It comes back as notes, in key, on the grid.
 - Press `B` and beatbox. Low sounds become the kick, noisy ones the snare, short bright ones the hat.
-- Press `V` and sing. The take becomes a loop that can be tuned, doubled and stacked into harmonies.
+- Press `V` and sing. The take becomes a loop, tuned to the chords, with a choir behind it.
+- Or just hold `Space` and hum, beatbox or sing over the loop. It lands where you performed it, without a count-in.
 
 A language model (Gemini Helium) decides *what* to change. Everything you hear is rendered
 on your machine by a real-time audio engine written in Python, and every change, whether
@@ -95,9 +96,10 @@ commands then understand the basics ("house 909 drums", "add a nylon guitar", "m
 <summary><b>What leaves your machine</b></summary>
 
 With a key set, each command you speak is sent to the model provider as a short audio clip
-(16 kHz mono), together with a text description of the current session. Takes (hums, beatbox,
-vocals) are analysed and processed locally and are not uploaded. Without a key, nothing is sent
-anywhere. Plain commands such as "mute the bass" are carried out on your machine: typed ones are not
+(16 kHz mono), together with a text description of the current session. That includes what you hum or
+sing while you hold the talk button, because the model decides what becomes of it. Takes recorded with
+`H`, `B` and `V` are analysed and processed locally and are not uploaded. A recording with nothing in it
+is not sent. Without a key, nothing is sent anywhere. Plain commands such as "mute the bass" are carried out on your machine: typed ones are not
 sent, spoken ones are sent to be written down. The next request then mentions what was done.
 
 Sessions, recordings, exports and the key live in a folder of your user account, so an update or a
@@ -112,11 +114,11 @@ pages on other sites. Do not expose it to a network you do not trust.
 ### 3. Your first five minutes
 
 1. Pick a starter ("Midnight disco", "Piano house", "Lo-fi afternoon" ...). A loop starts.
-2. Hold `Space` and say *"add a funky slap bass"*, or press `/` and type it.
+2. Hold `Space` and say *"add a funky slap bass"*, or press `/` and type it. Hold it again and hum a line.
 3. Click the sound name on a track. Arrow keys step through the library while the loop plays.
 4. Press `H`, wait for the one-bar count-in, hum two bars. Your melody is now a track.
 5. Press `B` and beatbox two bars. Press `V` and sing four.
-6. Open the vocal track (`...`), choose *Gospel stack*, and turn up *Auto-tune*.
+6. Open the vocal track (`...`), try another *Choir* or *Singer*, and turn up *Auto-tune*.
 7. `Shift+1` saves what is playing as scene 1. Mute a few tracks, `Shift+2`. Now `1` and `2` switch between them on the bar.
 8. Press `R`, play with the scenes and the build-up button, and press `R` again: the whole set is a WAV in the download menu.
    The mix, the stems and the MIDI of the loop are there too.
@@ -125,7 +127,7 @@ Before your very first take the studio offers to measure the delay of your sound
 seconds, and takes then sit on the beat.
 
 The full manual is a 27-page PDF: [`docs/Helium-Studio-Guide.pdf`](docs/Helium-Studio-Guide.pdf). It was
-written for version 2.0, so what is new in 2.1 is only described here.
+written for version 2.0, so what is newer is only described here.
 
 ## What it can do
 
@@ -135,10 +137,13 @@ written for version 2.0, so what is new in 2.1 is only described here.
 | **Sounds** | 475 sounds in 15 families: 201 synthesised or physically modelled, 274 sampled. Audition them in time with the loop. |
 | **Sound design** | Every synth, string and piano model has its own controls, plus *Mutate*, *Surprise* and *Reset*. Or say "longer release, and make it wobble". |
 | **Lines** | 88 playing styles (strumming, fingerpicking, stride piano, walking bass, drill drums ...), busyness, octave, length, and note edits such as quantize, humanize and double time. |
+| **Hum while you talk** | Hold `Space` and hum, beatbox or sing over the loop, alone or with words: *"make this the bass line: dum dum da dum"*. The note you sing shows above the button. Humming and beatboxing work without a key. |
 | **Hum** | Every take gets its own track and instrument. The take is kept, so grid, pitch snapping and tightness can be changed afterwards without humming again. |
 | **Beatbox** | A drum pattern from your mouth, played by any of the drum kits. |
 | **Sample your voice** | Sing one long note and it becomes an instrument that plays the chords. |
-| **Sing** | Bar-locked vocal loops of up to 16 bars with 26 voice chains: pitch correction to the key, the chords or any note, harmony stacks, doubler, vocoder, stutter, reverse. |
+| **Sing** | Bar-locked vocal loops of up to 16 bars with 26 voice chains: pitch correction to the key, the chords or any note, doubler, vocoder, stutter, reverse. |
+| **Choir** | Eight harmonies that follow the chords (lush, trio, warm, double, octaves, third, fifth, gospel), and *Female* or *Male* for another singer. The choir always follows the lead, and *You* and *None* bring back exactly what you sang. |
+| **Cut the take** | The whole recording is kept. Chop it, stutter it, or say "start at the second line" or "move it a beat later", as often as you like. |
 | **Song** | Click the key for key, mode, swing, loop length (1 to 32 bars), tap tempo and metronome. Click a chord to change it, its length, or add one. A new key takes chords, written lines and sung loops along. |
 | **Scenes** | Eight snapshots of who plays what, in which key and over which chords. Save with `Shift+1..8`, launch with `1..8`, on the next bar or the next 2, 4 or 8. |
 | **Moves** | Build-ups, filter sweeps, drops and fades over 1 to 16 bars, for the whole mix or one track. |
@@ -186,7 +191,8 @@ count-in. An 8-bar take over an 8-bar melody therefore covers the whole phrase.
 - "Put the keys underwater." / "Dub delay on the snare track." / "Crush the drums a bit."
 - "Let me hum a bassline, two bars." / "Read my hum again, looser, on eighth notes."
 - "Let me beatbox the drums." / "Make an instrument out of my voice."
-- "Record my voice for four bars." / "Let me sing over the whole melody." / "Make it a gospel stack." / "Hard tune it to the chords."
+- "Record my voice for four bars." / "Let me sing over the whole melody." / "Make it a gospel choir." / "Hard tune it to the chords."
+- Sing, then: "Keep that as a vocal." / "Make it female." / "No harmonies." / "Chop my last vocal."
 - "Save this as the verse." / "Go to the verse." / "Undo that." / "Bounce the stems."
 - "Build up over eight bars." / "Fade the pad out." / "Close the filter, four bars."
 - "Make it twelve bars." / "Up a tone." / "Record the set."
@@ -240,14 +246,20 @@ The parts that took the most care:
 - **One command, one transaction.** All tool calls of one model turn are applied to a private
   copy of the song and committed together: one undo step, one bar line.
 - **One set of tools for everyone.** Sliders, menus, hotkeys and the model all go through the
-  same 22 tools, so everything is undoable and shows up in the same history.
+  same 25 tools, so everything is undoable and shows up in the same history.
 - **Takes are locked to the grid.** Microphone audio is stamped with the engine's clock, a
   measured latency offset lines it up, and recording starts at the top of the loop it is played
   over. *Settings → Calibrate* measures the round trip of your setup.
-- **Pitch tracking that does not stall the audio.** Hums are tracked with librosa's pYIN. Its
-  Viterbi decoder is compiled without `nogil`, which froze every other Python thread for up to
-  2.8 s on an 8-bar take, the render thread included. Helium Studio recompiles it with the GIL
-  released at startup; the longest stall is now about 15 ms and the result is identical.
+- **Your voice sits where you heard yourself.** The engine keeps a ledger of which beat it played at
+  which sample, so what goes into the microphone is matched to the loop to the sample, also when the
+  browser delivers late. Delay is remembered per microphone and output.
+- **Pitch tracking that does not stall the audio.** The tracker (McLeod's method with a Viterbi path
+  against octave jumps) runs in compiled code that releases Python's lock. Of 588 synthetic test notes it
+  finds all, on average 3 ms from their start, in 0.05 s per 9 s take; librosa's pYIN, used before, found
+  569, 17 ms off, in 1.1 s.
+- **Nothing is baked twice, nothing stale comes in.** A sung loop is rendered from the untouched take
+  under a name made of everything it depends on. Undo finds the old one, and a result that is no
+  longer wanted is ignored.
 - **Useful without the model.** Groove generators, starters and a small keyword parser cover the
   basics offline. That is also how the checks run: no key, no network, no sound card.
 
@@ -262,9 +274,11 @@ The parts that took the most care:
 - **Per-track effects** (`backend/audio/fx_rack.py`): filters, two-band EQ, drive, bitcrush,
   auto-filter, phaser, chorus, rotary speaker, tremolo, auto-pan, tempo-synced delay, reverb,
   compressor, stereo width, sidechain pump. Glue compressor and soft clip on the master.
-- **Voice** (`backend/audio/vocal_fx.py`): pitch and formant shifting, pitch correction with a
-  retune speed, in-key harmony stacks, doubling, vocoder, talkbox and whisper resynthesis,
-  rhythmic gating.
+- **Voice** (`backend/audio/voice/`, `backend/voice_desk.py`): pitch tracking, telling singing from
+  talking and beatboxing, removing the loop from a microphone without headphones, cutting between
+  words, pitch-synchronous resynthesis with separate formants, chord-aware tuning and choirs.
+- **Voice chains** (`backend/audio/vocal_fx.py`): doubling, vocoder, talkbox and whisper
+  resynthesis, rhythmic gating and the 26 presets.
 - **Agent** (`backend/ai/`): the tool declarations and executor, groove generators for the 88
   styles, and the music theory behind them (chords, scales, voice leading).
 - **State** (`backend/state/`): the song model, undo history with a description per step,
@@ -275,18 +289,19 @@ The parts that took the most care:
 
 ## Checks
 
-There are five checks. None of them touches your sessions, uses a key or plays through the
+There are six checks. None of them touches your sessions, uses a key or plays through the
 speakers; they "hum", "beatbox" and "sing" with synthetic voices.
 
 ```bash
 .venv/bin/python -m backend.test_features        # every feature, offline
 .venv/bin/python -m scripts.e2e_check            # a sandboxed server, driven like the UI
 .venv/bin/python -m scripts.e2e_check --takes    # takes of 2 to 16 bars over a loop
+.venv/bin/python -m backend.test_voice           # humming and singing at the talk button, choirs, timing
 .venv/bin/python -m backend.test_jam --offline   # a scripted jam: levels, seams, timing
 .venv/bin/python -m backend.test_live            # playing live: edits, scenes, keys, fades, MIDI, saved sessions
 ```
 
-On Windows, write `.venv\Scripts\python` instead of `.venv/bin/python`. GitHub Actions runs all five
+On Windows, write `.venv\Scripts\python` instead of `.venv/bin/python`. GitHub Actions runs all six
 on Linux, Windows and macOS for every push, after starting the download zip with each system's
 launcher. Those shared machines have no microphone and uneven speed, so there underruns are
 reported but do not fail the run.
@@ -299,6 +314,8 @@ What they report on the development machine (Ryzen 7 8845HS, Ubuntu 25.04):
 | An 8-bar hummed line of 32 notes | 32 of 32 on the right beat and pitch, also when hummed 40 ms early or 45 ms late |
 | An 8-bar beatboxed pattern of 36 hits | 35 or 36 land as the right drum on the right beat |
 | A sung loop against the beat | within 0.2 ms, through voice chain, effects and mixer |
+| Singing while holding the talk button | cut to within 1 ms of where it was sung, heard within 10 ms of it, with 0 to 143 ms of delay |
+| The loop while a choir is rendered | 99% of blocks in under 5 to 9 ms, of 11.6 ms available; no underruns |
 
 These are synthetic voices with a known latency. Real voices, rooms and audio interfaces are
 less tidy, which is what the calibration and the roadmap below are for.
@@ -309,7 +326,7 @@ Set in `backend/.env`, or in the shell before starting the launcher. Most of it 
 
 | | |
 | --- | --- |
-| Recording latency | Default 60 ms. If takes sit early or late against the beat, run *Settings → Calibrate* with speakers on, or adjust it by hand. |
+| Recording latency | Taken from what your devices report, or 60 ms when they say nothing. If takes sit early or late against the beat, run *Settings → Calibrate* with speakers on, or adjust it by hand. |
 | Microphone | `studio` uses this machine's input directly, so takes and desktop hotkeys do not depend on the browser tab. On Windows and macOS, *Auto* means the browser microphone. On Linux it means `studio`; with a Bluetooth headset as the default input it switches to the browser microphone, because opening a headset mic drops it to phone quality. |
 | More sampled sounds | `.venv/bin/python -m scripts.fetch_sounds --list` shows free SoundFonts (grand pianos, guitars, a larger General MIDI set). Any `.sf2` in `assets/soundfonts/` joins the library at the next start. |
 | `HELIUM_THINKING=minimal` | Faster replies, at the cost of some musical thought. |
@@ -335,10 +352,10 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 - **Windows and macOS are in beta.** The automated checks pass there, on machines without real
   speakers or a microphone. Nobody has played it on a real PC or Mac yet, so sound, microphone and
   latency are the things to watch. Reports are very welcome.
-- **Latency is per setup.** The 60 ms default is a guess for your hardware. Let the studio measure
+- **Latency is per setup.** What the devices report, or the 60 ms default, is a guess for your hardware. Let the studio measure
   it before judging take timing. Bluetooth microphones are a poor fit.
 - **Real voices are harder than test voices.** Quiet, breathy or very low humming still produces
-  wrong notes at times.
+  wrong notes at times. Telling talk from song can go wrong on monotonous speech.
 - **Speaking needs a specific model.** The agent is written against Gemini Helium, which accepts
   audio directly. Other models would need a speech-to-text step that does not exist yet.
 - **MIDI input is new.** It is tested with a virtual port, not with a shelf of real controllers.
@@ -354,7 +371,7 @@ For UI work: `cd frontend && pnpm dev` starts a dev server that proxies to the s
 - Keeping a performance as an arrangement: scene launches and mutes captured as you play, not only the sound.
 - Loop-pedal style overdubs on an existing take.
 - Hosting VST3 instruments. Pedalboard can already do it; a trial with Surge XT worked.
-- A newer pitch tracker for quiet and breathy voices.
+- Better reading of quiet and breathy voices, tested with recordings of real people.
 - A signed desktop app for Windows and macOS, without a terminal window.
 
 ## Contributing
